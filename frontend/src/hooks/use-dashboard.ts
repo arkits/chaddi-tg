@@ -13,12 +13,15 @@ export interface DashboardMetrics {
 }
 
 export interface DashboardActivity {
+  window_days: number;
   most_active_bakchod: {
     pretty_name: string | null;
     username: string | null;
+    message_count: number;
   } | null;
   most_active_group: {
     name: string | null;
+    message_count: number;
   } | null;
   latest_message_time: string | null;
 }

@@ -246,19 +246,35 @@ export default function Dashboard() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-4">
-              <span className="text-sm text-muted-foreground">Most Active User</span>
-              <span className="font-semibold">
+              <span className="text-sm text-muted-foreground">
+                Most Active User
+                {activity && ` · ${activity.window_days}d`}
+              </span>
+              <span className="text-right font-semibold">
                 {activity?.most_active_bakchod
                   ? activity.most_active_bakchod.pretty_name ??
                     activity.most_active_bakchod.username ??
                     "Unknown"
-                  : "Unknown"}
+                  : "Nobody yet"}
+                {activity?.most_active_bakchod && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    {formatNumber(activity.most_active_bakchod.message_count)} msgs
+                  </span>
+                )}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-4">
-              <span className="text-sm text-muted-foreground">Most Active Group</span>
-              <span className="font-semibold">
-                {activity?.most_active_group?.name || "Unknown"}
+              <span className="text-sm text-muted-foreground">
+                Most Active Group
+                {activity && ` · ${activity.window_days}d`}
+              </span>
+              <span className="text-right font-semibold">
+                {activity?.most_active_group?.name || "Nobody yet"}
+                {activity?.most_active_group && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    {formatNumber(activity.most_active_group.message_count)} msgs
+                  </span>
+                )}
               </span>
             </div>
             <div className="flex items-center justify-between rounded-xl border border-border/60 bg-background/50 p-4">

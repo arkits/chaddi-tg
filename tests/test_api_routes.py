@@ -157,3 +157,41 @@ async def test_patch_group_metadata_404s_for_unknown_group():
         )
 
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_dashboard_activity_only_counts_recent_messages(seeded_db):
+    from src.db import Message
+
+    now = datetime.datetime.now()
+    old = now - datetime.timedelta(days=api_routes.ACTIVITY_WINDOW_DAYS + 5)
+    rows = [
+        # Bob in Other Group was busiest - but long ago
+        *[
+            Message.create(message_id=str(i), time_sent=old, from_bakchod="222", to_id="-100456")
+            for i in range(5)
+        ],
+        *[
+            Message.create(message_id=f"r{i}", time_sent=now, from_bakchod="111", to_id="-100123")
+            for i in range(2)
+        ],
+        # A busier DM must not win "most active group"
+        *[
+            Message.create(message_id=f"d{i}", time_sent=now, from_bakchod="111", to_id="111")
+            for i in range(3)
+        ],
+    ]
+    api_routes.activity_cache.clear()
+
+    try:
+        data = body(await api_routes.get_dashboard_activity(MagicMock()))
+    finally:
+        for row in rows:
+            row.delete_instance()
+        api_routes.activity_cache.clear()
+
+    assert data["window_days"] == api_routes.ACTIVITY_WINDOW_DAYS
+    assert data["most_active_bakchod"]["username"] == "alice"
+    assert data["most_active_bakchod"]["message_count"] == 5
+    assert data["most_active_group"] == {"name": "Chaddi HQ", "message_count": 2}
+    assert data["latest_message_time"] is not None

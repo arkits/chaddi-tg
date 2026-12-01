@@ -28,6 +28,8 @@ router = APIRouter()
 # In-memory cache for dashboard endpoints
 # Cache metrics for 60 seconds
 metrics_cache = TTLCache(maxsize=1, ttl=60)
+# Cache dashboard activity for 60 seconds
+activity_cache = TTLCache(maxsize=1, ttl=60)
 # Cache version for 30 seconds (shorter since uptime changes)
 version_cache = TTLCache(maxsize=1, ttl=30)
 # Cache command stats for 60 seconds
@@ -669,53 +671,76 @@ async def get_dashboard_metrics(request: Request):
         return handle_http_error(str(e), 500)
 
 
+ACTIVITY_WINDOW_DAYS = 30
+
+
+def _compute_dashboard_activity():
+    """Most active user and group over the last ACTIVITY_WINDOW_DAYS.
+
+    Counting all of `message` (10M+ rows) took ~30s; the time_sent index keeps
+    a 30-day window to the ~80k recent rows.
+    """
+    from datetime import datetime, timedelta
+
+    since = datetime.now() - timedelta(days=ACTIVITY_WINDOW_DAYS)
+    msg_count = fn.COUNT(Message.id)
+
+    top_sender = (
+        Message.select(Message.from_bakchod, msg_count.alias("msg_count"))
+        .where(Message.time_sent >= since)
+        .group_by(Message.from_bakchod)
+        .order_by(msg_count.desc())
+        .first()
+    )
+    most_active_bakchod = (
+        Bakchod.get_or_none(Bakchod.tg_id == top_sender.from_bakchod_id) if top_sender else None
+    )
+
+    top_chat = (
+        Message.select(Message.to_id, msg_count.alias("msg_count"))
+        .where(Message.time_sent >= since)
+        # Private chats share ids with users - only rank real groups
+        .where(Message.to_id.startswith("-"))
+        .group_by(Message.to_id)
+        .order_by(msg_count.desc())
+        .first()
+    )
+    most_active_group = Group.get_or_none(Group.group_id == top_chat.to_id) if top_chat else None
+
+    latest_message = Message.select(Message.time_sent).order_by(Message.time_sent.desc()).first()
+
+    return {
+        "window_days": ACTIVITY_WINDOW_DAYS,
+        "most_active_bakchod": (
+            {
+                "pretty_name": most_active_bakchod.pretty_name,
+                "username": most_active_bakchod.username,
+                "message_count": top_sender.msg_count,
+            }
+            if most_active_bakchod
+            else None
+        ),
+        "most_active_group": (
+            {
+                "name": most_active_group.name,
+                "message_count": top_chat.msg_count,
+            }
+            if most_active_group
+            else None
+        ),
+        "latest_message_time": (str(latest_message.time_sent) if latest_message else None),
+    }
+
+
 @router.get("/dashboard/activity", response_class=JSONResponse)
 async def get_dashboard_activity(request: Request):
-    """Get most active users and groups"""
+    """Get the most active user and group over the last ACTIVITY_WINDOW_DAYS"""
     try:
-        # Get most active bakchod
-        most_active_bakchod = (
-            Bakchod.select(Bakchod, fn.COUNT(Message.id).alias("msg_count"))
-            .join(Message, on=(Message.from_bakchod == Bakchod.tg_id))
-            .group_by(Bakchod)
-            .order_by(fn.COUNT(Message.id).desc())
-            .first()
-        )
+        cache_key = "activity"
+        if cache_key not in activity_cache:
+            activity_cache[cache_key] = _compute_dashboard_activity()
 
-        # Get most active group
-        most_active_group = (
-            Group.select(Group, fn.COUNT(Message.id).alias("msg_count"))
-            .join(Message, on=(Message.to_id == Group.group_id))
-            .group_by(Group)
-            .order_by(fn.COUNT(Message.id).desc())
-            .first()
-        )
-
-        # Get latest message timestamp
-        latest_message = Message.select().order_by(Message.time_sent.desc()).first()
-
-        response = {
-            "most_active_bakchod": (
-                {
-                    "pretty_name": (
-                        most_active_bakchod.pretty_name if most_active_bakchod else None
-                    ),
-                    "username": (most_active_bakchod.username if most_active_bakchod else None),
-                }
-                if most_active_bakchod
-                else None
-            ),
-            "most_active_group": (
-                {
-                    "name": most_active_group.name if most_active_group else None,
-                }
-                if most_active_group
-                else None
-            ),
-            "latest_message_time": (str(latest_message.time_sent) if latest_message else None),
-        }
-
-        return JSONResponse(content=response, status_code=200)
+        return JSONResponse(content=activity_cache[cache_key], status_code=200)
 
     except Exception as e:
         logger.error("Caught Exception - e={}", e)
