@@ -202,6 +202,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # Handle photo message
         if getattr(reply_message, "photo", None):
+            file = None
             try:
                 file = await acquire_file(update, context)
 
@@ -235,9 +236,6 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         read_timeout=UPLOAD_TIMEOUT_SECONDS,
                     )
 
-                util.delete_file(build_file_path(file))
-                util.delete_file(build_file_path(file, "_tynm"))
-
             except Exception as e:
                 logger.error(
                     "Caught error in photo message handling. e={} traceback={}",
@@ -246,12 +244,15 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 await update.message.reply_text("Failed to process photo. Please try again.")
 
+            finally:
+                # Failed or timed-out uploads used to leave these behind
+                if file is not None:
+                    util.delete_files(build_file_path(file), build_file_path(file, "_tynm"))
+
         # Handle text or captioned reply (e.g. reply to a URL or message with /tynm)
         elif reply_text:
-            unsplash_photo_path = None
-
             try:
-                img, unsplash_photo_path = await compose_text_reply_poster(
+                img = await compose_text_reply_poster(
                     reply_message,
                     context,
                     reply_text,
@@ -265,25 +266,22 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     traceback.format_exc(),
                 )
                 await update.message.reply_text("Failed to generate image. Please try again.")
-                if unsplash_photo_path:
-                    util.delete_file(unsplash_photo_path)
                 return
 
             filename = f"{update.message.chat.id}-{update.message.message_id}"
             img_path = path.join(EXTERNAL_DIR, filename + PNG_EXTENSION)
-            img.save(img_path)
+            try:
+                img.save(img_path)
 
-            with open(img_path, "rb") as photo_to_upload:
-                logger.info("[tynm] uploading completed photo")
-                await update.message.reply_photo(
-                    photo=photo_to_upload,
-                    write_timeout=UPLOAD_TIMEOUT_SECONDS,
-                    read_timeout=UPLOAD_TIMEOUT_SECONDS,
-                )
-
-            util.delete_file(img_path)
-            if unsplash_photo_path:
-                util.delete_file(unsplash_photo_path)
+                with open(img_path, "rb") as photo_to_upload:
+                    logger.info("[tynm] uploading completed photo")
+                    await update.message.reply_photo(
+                        photo=photo_to_upload,
+                        write_timeout=UPLOAD_TIMEOUT_SECONDS,
+                        read_timeout=UPLOAD_TIMEOUT_SECONDS,
+                    )
+            finally:
+                util.delete_files(img_path)
 
         else:
             await update.message.reply_text(
@@ -1018,7 +1016,7 @@ async def compose_text_reply_poster(
     text: str,
     foreground_modi: Image.Image,
     watermark_modi: Image.Image,
-) -> tuple[Image.Image, str | None]:
+) -> Image.Image:
     unsplash_photo_path = None
     width, height = POSTER_WIDTH, POSTER_HEIGHT
     content_height = height - BANNER_HEIGHT
@@ -1037,6 +1035,9 @@ async def compose_text_reply_poster(
             e,
             traceback.format_exc(),
         )
+    finally:
+        # blend_unsplash_texture has read it into memory - it's not needed after this
+        util.delete_files(unsplash_photo_path)
 
     img = apply_modi_layout(img, foreground_modi, watermark_modi, layout)
 
@@ -1101,7 +1102,7 @@ async def compose_text_reply_poster(
 
     img = add_poster_decorations(img)
 
-    return img, unsplash_photo_path
+    return img
 
 
 def add_fancy_border(img: Image) -> Image:
@@ -1489,10 +1490,12 @@ async def acquire_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     logger.info("[tynm] Starting file download file_id={}", file_id)
     file_handle = await context.bot.get_file(file_id)
-    await file_handle.download_to_drive(MLAI_RESOURCES_DIR + file_id + PNG_EXTENSION)
+    os.makedirs(MLAI_RESOURCES_DIR, exist_ok=True)
+    await file_handle.download_to_drive(path.join(MLAI_RESOURCES_DIR, file_id + PNG_EXTENSION))
 
     return {"file_id": file_id, "extension": PNG_EXTENSION}
 
 
 def build_file_path(file, file_name_suffix=""):
-    return MLAI_RESOURCES_DIR + file["file_id"] + file_name_suffix + file["extension"]
+    # path.join - plain concatenation wrote these to resources/mlai<id>.png
+    return path.join(MLAI_RESOURCES_DIR, file["file_id"] + file_name_suffix + file["extension"])

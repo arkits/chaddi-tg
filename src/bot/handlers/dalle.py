@@ -75,11 +75,12 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
                 resource_path = util.acquire_external_resource(image_url, f"dalle_{uuid.uuid4()}")
 
-                with open(resource_path, "rb") as photo_to_upload:
-                    logger.info("[dalle] uploading completed photo")
-                    await update.message.reply_photo(photo=photo_to_upload, caption=prompt)
-
-                util.delete_file(resource_path)
+                try:
+                    with open(resource_path, "rb") as photo_to_upload:
+                        logger.info("[dalle] uploading completed photo")
+                        await update.message.reply_photo(photo=photo_to_upload, caption=prompt)
+                finally:
+                    util.delete_files(resource_path)
 
                 return
 

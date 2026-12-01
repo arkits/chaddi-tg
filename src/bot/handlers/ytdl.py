@@ -20,6 +20,23 @@ YTDL_OPTS = {
 
 ydl = yt_dlp.YoutubeDL(YTDL_OPTS)
 
+YTDL_DOWNLOAD_DIR = os.path.join(util.RESOURCES_DIR, "external")
+
+
+def delete_downloads(video_id: str | None) -> None:
+    """Remove everything yt-dlp wrote for this video.
+
+    Covers the finished file and the partial/fragment files left when a
+    download is killed for taking too long or the upload fails.
+    """
+    if not video_id:
+        return
+    try:
+        leftovers = [f for f in os.listdir(YTDL_DOWNLOAD_DIR) if f.startswith(video_id)]
+    except OSError:
+        return
+    util.delete_files(*(os.path.join(YTDL_DOWNLOAD_DIR, f) for f in leftovers))
+
 
 async def handle(
     update: Update,
@@ -36,8 +53,10 @@ async def handle(
 
         message = await update.message.reply_text("Downloading video via yt-dlp (^◡^)")
 
+        video_id = None
         try:
             video_info = ydl.extract_info(video_url, download=False)
+            video_id = video_info["id"]
             logger.debug("[ytdl] video_info={}", video_info)
 
             p_killed = False
@@ -93,12 +112,14 @@ URL: {}
                 )
 
             await message.delete()
-            util.delete_file(downloaded_video_path)
 
         except Exception as e:
             logger.error("[ytdl] Caught error in ytdl download e={}", e)
             await message.edit_text(f'Error downloading the video! ("" > _ < ;"" ) {e}')
             raise e
+
+        finally:
+            delete_downloads(video_id)
 
     except Exception as e:
         logger.warning(

@@ -76,6 +76,24 @@ def delete_file(file):
         logger.warning("[util] unabled to delete... does not exist file={}", file)
 
 
+def delete_files(*files: str | None) -> None:
+    """Delete whichever of these files exist - for cleanup in `finally` blocks.
+
+    Unlike delete_file, a path that was never created (the handler failed
+    before writing it) is not worth a warning.
+    """
+    for file in files:
+        if not file:
+            continue
+        try:
+            os.remove(file)
+            logger.debug("[util] deleted file={}", file)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.warning("[util] unable to delete file={} e={}", file, e)
+
+
 def acquire_external_resource(resource_url, resource_name):
     resource_path = os.path.join(RESOURCES_DIR, "external", resource_name)
 
