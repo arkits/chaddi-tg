@@ -7,6 +7,19 @@ from telegram import Chat, Update
 from src.db import Bakchod, Group, GroupMember, Message
 
 
+def get_chat_name(chat: Chat) -> str | None:
+    """A display name for a chat.
+
+    Groups have a title. Private chats (DMs with the bot) don't, so name them
+    after the user instead of storing None.
+    """
+    if chat.title:
+        return chat.title
+
+    name = getattr(chat, "effective_name", None)
+    return name if isinstance(name, str) and name else None
+
+
 def get_or_create_group_from_chat(chat: Chat) -> Group:
     try:
         return Group.get(Group.group_id == chat.id)
@@ -14,7 +27,7 @@ def get_or_create_group_from_chat(chat: Chat) -> Group:
     except DoesNotExist:
         return Group.create(
             group_id=chat.id,
-            name=chat.title,
+            name=get_chat_name(chat),
             created=datetime.datetime.now(),
             updated=datetime.datetime.now(),
         )
@@ -34,7 +47,7 @@ def log_group_from_update(update: Update):
         group = Group.get(Group.group_id == message.chat.id)
 
         # Update Group details
-        group.name = message.chat.title
+        group.name = get_chat_name(message.chat)
         group.updated = datetime.datetime.now()
         group.save()
 
@@ -42,7 +55,7 @@ def log_group_from_update(update: Update):
         # Create Group from scratch
         group = Group.create(
             group_id=message.chat.id,
-            name=message.chat.title,
+            name=get_chat_name(message.chat),
             created=datetime.datetime.now(),
             updated=datetime.datetime.now(),
         )
@@ -77,7 +90,7 @@ def get_group_from_update(update: Update) -> Group:
     except DoesNotExist:
         return Group.create(
             group_id=message.chat.id,
-            name=message.chat.title,
+            name=get_chat_name(message.chat),
             created=datetime.datetime.now(),
             updated=datetime.datetime.now(),
         )

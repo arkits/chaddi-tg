@@ -1,9 +1,17 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api-client";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { api, type MetadataPatch } from "@/lib/api-client";
+
+export type ChatType = "group" | "private";
 
 export interface Group {
   group_id: string;
-  name: string;
+  name: string | null;
+  chat_type?: ChatType;
   created: string;
   updated: string;
   metadata?: Record<string, unknown>;
@@ -48,11 +56,20 @@ export interface GroupMembersResponse {
   total: number;
 }
 
-export function useGroups(pageNumber: number = 1) {
+export function useGroups(
+  pageNumber: number = 1,
+  search: string = "",
+  chatType: ChatType | "all" = "all"
+) {
   return useQuery({
-    queryKey: ["groups", pageNumber],
-    queryFn: () =>
-      api.get<GroupsResponse>(`/api/groups?page_number=${pageNumber}`),
+    queryKey: ["groups", "list", pageNumber, search, chatType],
+    queryFn: () => {
+      const params = new URLSearchParams({ page_number: String(pageNumber) });
+      if (search) params.set("search", search);
+      if (chatType !== "all") params.set("chat_type", chatType);
+      return api.get<GroupsResponse>(`/api/groups?${params}`);
+    },
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -88,21 +105,15 @@ export function useGroupMembers(groupId: string) {
   });
 }
 
-export function useSetGroupMetadata() {
+export function usePatchGroupMetadata() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
-      groupId,
-      metadata,
-    }: {
-      groupId: string;
-      metadata: string;
-    }) =>
-      api.post("/api/group/metadata", {
-        group_id: groupId,
-        metadata,
-      }),
+    mutationFn: ({ groupId, patch }: { groupId: string; patch: MetadataPatch }) =>
+      api.post<{ metadata: Record<string, unknown> }>(
+        `/api/groups/${groupId}/metadata`,
+        patch
+      ),
     onSuccess: (_, { groupId }) => {
       queryClient.invalidateQueries({ queryKey: ["groups", groupId] });
     },

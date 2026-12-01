@@ -5,7 +5,7 @@ import math
 from cachetools import TTLCache
 from fastapi import APIRouter, Request
 from loguru import logger
-from peewee import SQL, DoesNotExist, fn
+from peewee import JOIN, SQL, DoesNotExist, fn
 from playhouse.shortcuts import model_to_dict
 from pydantic import BaseModel
 from starlette.responses import JSONResponse
@@ -64,7 +64,7 @@ async def post_api_bot_send_msg(request: Request, send_msg_params: SendMsgParams
         if bot_instance is None:
             raise Exception("Failed to get_bot_instance")
 
-        bot_instance.send_message(
+        await bot_instance.send_message(
             chat_id=send_msg_params.chat_id, text=send_msg_params.message_text
         )
 
@@ -191,6 +191,76 @@ async def post_api_set_group_metadata(
         return handle_http_error(str(e), 500)
 
 
+class PatchMetadataParams(BaseModel):
+    """Set and remove individual top-level metadata keys.
+
+    The bot writes metadata all the time (last_time_gambled, sutta_ittr, ...), so
+    the UI sends only the keys it changed - re-reading the row just before saving
+    keeps a stale editor from clobbering keys the bot updated in the meantime.
+    """
+
+    set: dict = {}
+    unset: list[str] = []
+
+
+def apply_metadata_patch(metadata: dict | None, patch: PatchMetadataParams) -> dict:
+    updated = dict(metadata or {})
+    for key in patch.unset:
+        updated.pop(key, None)
+    updated.update(patch.set)
+    return updated
+
+
+@router.post("/bakchods/{tg_id}/metadata", response_class=JSONResponse)
+async def post_api_patch_bakchod_metadata(request: Request, tg_id: str, patch: PatchMetadataParams):
+    logger.info(
+        "post_api_patch_bakchod_metadata tg_id={} set={} unset={}",
+        tg_id,
+        list(patch.set),
+        patch.unset,
+    )
+
+    try:
+        b = Bakchod.get_by_id(tg_id)
+    except DoesNotExist:
+        return handle_http_error("Bakchod not found", 404)
+
+    try:
+        b.metadata = apply_metadata_patch(b.metadata, patch)
+        b.save()
+        return JSONResponse(content={"metadata": b.metadata}, status_code=200)
+
+    except Exception as e:
+        logger.error("Caught Exception - e={}", e)
+        return handle_http_error(str(e), 500)
+
+
+@router.post("/groups/{group_id}/metadata", response_class=JSONResponse)
+async def post_api_patch_group_metadata(
+    request: Request, group_id: str, patch: PatchMetadataParams
+):
+    logger.info(
+        "post_api_patch_group_metadata group_id={} set={} unset={}",
+        group_id,
+        list(patch.set),
+        patch.unset,
+    )
+
+    try:
+        g = Group.get_by_id(group_id)
+    except DoesNotExist:
+        return handle_http_error("Group not found", 404)
+
+    try:
+        g.metadata = apply_metadata_patch(g.metadata, patch)
+        g.save()
+        return JSONResponse(content={"metadata": g.metadata}, status_code=200)
+
+    except Exception as e:
+        logger.error("Caught Exception - e={}", e)
+        return handle_http_error(str(e), 500)
+
+
 @router.get("/quotes", response_class=JSONResponse)
 async def get_api_quotes(request: Request, page_number: int = 1):
     items_per_page = 50
@@ -270,38 +340,100 @@ async def get_api_quote_details(request: Request, quote_id: str = "random"):
         return handle_http_error(str(e), 500)
 
 
-@router.get("/groups", response_class=JSONResponse)
-async def get_api_groups(request: Request, page_number: int = 1):
-    items_per_page = 50
+def get_chat_type(group_id) -> str:
+    """Telegram group/supergroup/channel ids are negative; private chats use the user's id."""
+    return "group" if str(group_id).startswith("-") else "private"
 
-    logger.info("get_api_groups page_number={}", page_number)
 
-    response = {
-        "current_page": page_number,
-        "total_groups": 0,
-        "total_pages": 0,
-        "groups": [],
-    }
+def get_group_display_name(group, dm_bakchod=None) -> str | None:
+    """A group's name, falling back to the user's name for private chats.
 
-    try:
-        groups = (
-            Group.select()
-            .order_by(Group.updated.desc())
-            .paginate(page_number, items_per_page)
-            .execute()
+    Private chats have no title, so rows logged before group names were filled in
+    for DMs have name=None.
+    """
+    if group.name:
+        return group.name
+    if dm_bakchod is not None:
+        return util.extract_pretty_name_from_bakchod(dm_bakchod)
+    return None
+
+
+def serialize_group_summary(group) -> dict:
+    dm_bakchod = None
+    if getattr(group, "dm_tg_id", None):
+        dm_bakchod = Bakchod(
+            tg_id=group.dm_tg_id,
+            username=group.dm_username,
+            pretty_name=group.dm_pretty_name,
         )
 
-        for group in groups:
-            g = {
-                "group_id": group.group_id,
-                "name": group.name,
-                "created": str(group.created),
-                "updated": str(group.updated),
-            }
-            response["groups"].append(g)
+    return {
+        "group_id": group.group_id,
+        "name": get_group_display_name(group, dm_bakchod),
+        "chat_type": get_chat_type(group.group_id),
+        "created": str(group.created),
+        "updated": str(group.updated),
+    }
 
-        response["total_groups"] = Group.select().count()
-        response["total_pages"] = math.ceil(response["total_groups"] / items_per_page)
+
+def build_groups_query(search: str | None = None, chat_type: str | None = None):
+    query = (
+        Group.select(
+            Group.group_id,
+            Group.name,
+            Group.created,
+            Group.updated,
+            Bakchod.tg_id.alias("dm_tg_id"),
+            Bakchod.username.alias("dm_username"),
+            Bakchod.pretty_name.alias("dm_pretty_name"),
+        )
+        # Private chats share their id with the user they're with
+        .join(Bakchod, JOIN.LEFT_OUTER, on=(Bakchod.tg_id == Group.group_id))
+    )
+
+    if chat_type == "group":
+        query = query.where(Group.group_id.startswith("-"))
+    elif chat_type == "private":
+        query = query.where(~Group.group_id.startswith("-"))
+
+    search = (search or "").strip()
+    if search:
+        query = query.where(
+            Group.name.contains(search)
+            | Group.group_id.contains(search)
+            | Bakchod.username.contains(search)
+            | Bakchod.pretty_name.contains(search)
+        )
+
+    return query
+
+
+@router.get("/groups", response_class=JSONResponse)
+async def get_api_groups(
+    request: Request,
+    page_number: int = 1,
+    search: str | None = None,
+    chat_type: str | None = None,
+):
+    items_per_page = 50
+
+    logger.info(
+        "get_api_groups page_number={} search={} chat_type={}", page_number, search, chat_type
+    )
+
+    try:
+        query = build_groups_query(search, chat_type)
+        total_groups = query.count()
+        groups = (
+            query.order_by(Group.updated.desc()).paginate(page_number, items_per_page).objects()
+        )
+
+        response = {
+            "current_page": page_number,
+            "total_groups": total_groups,
+            "total_pages": math.ceil(total_groups / items_per_page),
+            "groups": [serialize_group_summary(group) for group in groups],
+        }
 
         return JSONResponse(content=response, status_code=200)
 
@@ -319,9 +451,18 @@ async def get_api_group_details(request: Request, group_id):
             raise Exception("group_id was None")
 
         g = Group.get_by_id(group_id)
-        response = json.loads(json.dumps(model_to_dict(g), sort_keys=True, default=str))
+        response = quick_model_to_dict(g)
+
+        dm_bakchod = None
+        if get_chat_type(g.group_id) == "private" and not g.name:
+            dm_bakchod = Bakchod.get_or_none(Bakchod.tg_id == g.group_id)
+        response["name"] = get_group_display_name(g, dm_bakchod)
+        response["chat_type"] = get_chat_type(g.group_id)
 
         return JSONResponse(content=response, status_code=200)
+
+    except DoesNotExist:
+        return handle_http_error("Group not found", 404)
 
     except Exception as e:
         logger.error("Caught Exception - e={}", e)
@@ -419,32 +560,37 @@ async def get_api_group_messages(
         return handle_http_error(str(e), 500)
 
 
-@router.get("/bakchods", response_class=JSONResponse)
-async def get_api_bakchods(request: Request, page_number: int = 1):
-    items_per_page = 50
+def build_bakchods_query(search: str | None = None):
+    query = Bakchod.select()
 
-    logger.info("get_api_bakchods page_number={}", page_number)
-
-    response = {
-        "current_page": page_number,
-        "total_bakchods": 0,
-        "total_pages": 0,
-        "bakchods": [],
-    }
-
-    try:
-        bakchods = (
-            Bakchod.select()
-            .order_by(Bakchod.updated.desc())
-            .paginate(page_number, items_per_page)
-            .execute()
+    search = (search or "").strip().lstrip("@")
+    if search:
+        query = query.where(
+            Bakchod.pretty_name.contains(search)
+            | Bakchod.username.contains(search)
+            | Bakchod.tg_id.startswith(search)
         )
 
-        for bakchod in bakchods:
-            response["bakchods"].append(quick_model_to_dict(bakchod))
+    return query
 
-        response["total_bakchods"] = Bakchod.select().count()
-        response["total_pages"] = math.ceil(response["total_bakchods"] / items_per_page)
+
+@router.get("/bakchods", response_class=JSONResponse)
+async def get_api_bakchods(request: Request, page_number: int = 1, search: str | None = None):
+    items_per_page = 50
+
+    logger.info("get_api_bakchods page_number={} search={}", page_number, search)
+
+    try:
+        query = build_bakchods_query(search)
+        total_bakchods = query.count()
+        bakchods = query.order_by(Bakchod.updated.desc()).paginate(page_number, items_per_page)
+
+        response = {
+            "current_page": page_number,
+            "total_bakchods": total_bakchods,
+            "total_pages": math.ceil(total_bakchods / items_per_page),
+            "bakchods": [quick_model_to_dict(bakchod) for bakchod in bakchods],
+        }
 
         return JSONResponse(content=response, status_code=200)
 
@@ -903,7 +1049,7 @@ async def post_api_group_send_message(
         if bot_instance is None:
             raise Exception("Failed to get_bot_instance")
 
-        bot_instance.send_message(chat_id=group_id, text=params.message)
+        await bot_instance.send_message(chat_id=group_id, text=params.message)
 
         return JSONResponse(content={"message": "Sent message successfully"}, status_code=200)
 
@@ -921,18 +1067,22 @@ async def get_api_bakchod_groups(request: Request, tg_id: str):
         if b is None:
             raise Exception("Bakchod not found")
 
-        groupmember_rows = (
-            GroupMember.select(Group)
-            .join(Group, on=(GroupMember.group == Group.group_id))
+        group_rows = (
+            Group.select()
+            .join(GroupMember, on=(GroupMember.group == Group.group_id))
             .where(GroupMember.bakchod == b.tg_id)
+            .order_by(Group.updated.desc())
         )
 
         groups = []
-        for group_row in groupmember_rows:
+        for group_row in group_rows:
+            # The only private chat a bakchod is a member of is their own DM
+            dm_bakchod = b if group_row.group_id == b.tg_id else None
             groups.append(
                 {
                     "group_id": group_row.group_id,
-                    "name": group_row.name,
+                    "name": get_group_display_name(group_row, dm_bakchod),
+                    "chat_type": get_chat_type(group_row.group_id),
                     "created": str(group_row.created),
                     "updated": str(group_row.updated),
                 }

@@ -85,3 +85,18 @@ class TestGroupDao:
 
         assert result == mock_messages
         mock_message.select.assert_called_once()
+
+
+class TestGetChatName:
+    def test_uses_group_title(self):
+        chat = MagicMock(title="Chaddi HQ", effective_name="Chaddi HQ")
+        assert group_dao.get_chat_name(chat) == "Chaddi HQ"
+
+    def test_private_chat_falls_back_to_user_name(self):
+        # Private chats have no title - they used to be stored with name=None
+        chat = MagicMock(title=None, effective_name="Alice A")
+        assert group_dao.get_chat_name(chat) == "Alice A"
+
+    def test_returns_none_without_any_name(self):
+        chat = MagicMock(title=None, effective_name=None)
+        assert group_dao.get_chat_name(chat) is None

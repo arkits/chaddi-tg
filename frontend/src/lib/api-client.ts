@@ -35,7 +35,15 @@ export async function apiFetch<T>(
   });
 
   if (!response.ok) {
-    throw new Error(`API Error: ${response.status} ${response.statusText}`);
+    // Our routes return { error_description } - surface it instead of a bare status
+    let detail = response.statusText;
+    try {
+      const body = await response.json();
+      detail = body.error_description ?? body.detail ?? detail;
+    } catch {
+      // not JSON
+    }
+    throw new Error(`API Error: ${response.status} ${detail}`);
   }
 
   return response.json();
@@ -50,3 +58,9 @@ export const api = {
       body: data ? JSON.stringify(data) : undefined,
     }),
 };
+
+/** Top-level metadata keys to set and to remove. */
+export interface MetadataPatch {
+  set: Record<string, unknown>;
+  unset: string[];
+}

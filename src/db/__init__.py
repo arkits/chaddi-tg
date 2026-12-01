@@ -35,6 +35,20 @@ EMPTY_JSON = "{}"
 EMPTY_JSON = json.loads(EMPTY_JSON)
 
 
+def jsonb_field(**kwargs):
+    """A JSONB column with a fresh `{}` per row and no GIN index.
+
+    `default=dict` (not a shared dict literal) matters: peewee hands every new
+    model the default object as-is, so a shared dict mutated in place on one row
+    leaks into every row created after it. Nothing queries these columns with
+    JSON operators, so the GIN index peewee adds by default only costs disk and
+    write time (message.update's was 3.9 GB, never scanned).
+    """
+    kwargs.setdefault("default", dict)
+    kwargs.setdefault("index", False)
+    return BinaryJSONField(**kwargs)
+
+
 class Bakchod(BaseModel):
     tg_id = CharField(unique=True, primary_key=True)
     username = CharField(null=True, index=True)
@@ -43,7 +57,7 @@ class Bakchod(BaseModel):
     lastseen = DateTimeField(null=True, index=True)
     created = DateTimeField(null=True)
     updated = DateTimeField(null=True, index=True)
-    metadata = BinaryJSONField(default=EMPTY_JSON)
+    metadata = jsonb_field()
 
 
 class Message(BaseModel):
@@ -53,7 +67,7 @@ class Message(BaseModel):
     from_bakchod = ForeignKeyField(Bakchod, backref="messages", index=True)
     to_id = CharField(index=True)
     text = TextField(null=True)
-    update = BinaryJSONField()
+    update = jsonb_field(default=None)
 
     class Meta:
         database = db
@@ -65,7 +79,7 @@ class Group(BaseModel):
     name = CharField(null=True)
     created = DateTimeField()
     updated = DateTimeField()
-    metadata = BinaryJSONField(default=EMPTY_JSON)
+    metadata = jsonb_field()
 
 
 class GroupMember(BaseModel):
@@ -85,7 +99,7 @@ class Quote(BaseModel):
     quote_capture_bakchod = ForeignKeyField(Bakchod, backref="quotes_captured", index=True)
     quoted_in_group = ForeignKeyField(Group, backref="quotes", index=True)
     text = TextField(null=True)
-    update = BinaryJSONField()
+    update = jsonb_field(default=None)
 
 
 class Roll(BaseModel):
@@ -107,7 +121,7 @@ class ScheduledJob(BaseModel):
     updated = DateTimeField()
     from_bakchod = ForeignKeyField(Bakchod, backref="scheduled_jobs", index=True)
     group = ForeignKeyField(Group, backref="scheduled_jobs", index=True)
-    job_context = BinaryJSONField(default=EMPTY_JSON)
+    job_context = jsonb_field()
 
 
 class CommandUsage(BaseModel):
@@ -116,7 +130,7 @@ class CommandUsage(BaseModel):
     executed_at = DateTimeField(index=True)
     from_bakchod = ForeignKeyField(Bakchod, backref="command_usage", null=True, index=True)
     group = ForeignKeyField(Group, backref="command_usage", null=True, index=True)
-    metadata = BinaryJSONField(default=EMPTY_JSON)
+    metadata = jsonb_field()
 
     class Meta:
         database = db

@@ -4,11 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/shared/page-header";
 import { LoadingState } from "@/components/shared/loading-state";
-import { MetadataEditor } from "@/components/shared/metadata-editor";
+import { MetadataEditor } from "@/components/shared/metadata/metadata-editor";
+import { BAKCHOD_SCHEMA } from "@/components/shared/metadata/schema";
+import { Badge } from "@/components/ui/badge";
 import {
   useBakchod,
   useBakchodGroups,
-  useSetBakchodMetadata,
+  usePatchBakchodMetadata,
   useSetBakchodRokda,
 } from "@/hooks/use-bakchods";
 import { formatNumber, formatDate } from "@/lib/utils";
@@ -21,7 +23,7 @@ export default function BakchodDetail() {
   const { data: bakchod, isLoading } = useBakchod(tgId!);
   const { data: groups } = useBakchodGroups(tgId!);
   const setRokda = useSetBakchodRokda();
-  const setMetadata = useSetBakchodMetadata();
+  const patchMetadata = usePatchBakchodMetadata();
 
   const [rokdaValue, setRokdaValue] = useState("");
 
@@ -128,7 +130,10 @@ export default function BakchodDetail() {
                     navigate(`/groups/${group.group_id}`, { viewTransition: true })
                   }
                 >
-                  <span>{group.name}</span>
+                  <span className="flex items-center gap-2">
+                    {group.name ?? "Untitled"}
+                    {group.chat_type === "private" && <Badge variant="secondary">DM</Badge>}
+                  </span>
                   <span className="text-sm text-muted-foreground">
                     {formatDate(group.updated)}
                   </span>
@@ -143,12 +148,10 @@ export default function BakchodDetail() {
 
       <MetadataEditor
         metadata={bakchod.metadata}
-        isPending={setMetadata.isPending}
-        onSave={(metadataJson) => {
-          if (tgId) {
-            setMetadata.mutate({ bakchodId: tgId, metadata: metadataJson });
-          }
-        }}
+        schema={BAKCHOD_SCHEMA}
+        isPending={patchMetadata.isPending}
+        suggestedGroups={groups}
+        onSave={(patch) => patchMetadata.mutateAsync({ bakchodId: bakchod.tg_id, patch })}
       />
     </div>
   );

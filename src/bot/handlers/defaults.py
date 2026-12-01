@@ -9,7 +9,7 @@ from telegram.ext import ContextTypes
 
 from src.bot.handlers import mom_spacy, roll
 from src.bot.handlers.errors import is_cant_delete_error, is_cant_send_error
-from src.db import EMPTY_JSON, Bakchod, GroupMember, bakchod_dao, group_dao
+from src.db import Bakchod, GroupMember, bakchod_dao, group_dao
 from src.domain import config, dc, rokda, util
 
 from . import ai, ai_history, antiwordle, bestie, hi, instagram, musiclinks, x_links
@@ -57,10 +57,7 @@ async def all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def handle_bakchod_metadata_effects(
     update: Update, context: ContextTypes.DEFAULT_TYPE, bakchod: Bakchod
 ):
-    if bakchod.metadata is None:
-        return
-
-    if bakchod.metadata == EMPTY_JSON:
+    if not bakchod.metadata:
         return
 
     group_id = util.get_group_id_from_update(update)

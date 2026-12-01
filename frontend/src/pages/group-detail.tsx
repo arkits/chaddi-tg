@@ -4,15 +4,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/shared/page-header";
 import { LoadingState } from "@/components/shared/loading-state";
-import { MetadataEditor } from "@/components/shared/metadata-editor";
-import { GroupCommandSettings } from "@/components/shared/group-command-settings";
+import { MetadataEditor } from "@/components/shared/metadata/metadata-editor";
+import { GROUP_SCHEMA } from "@/components/shared/metadata/schema";
+import { Badge } from "@/components/ui/badge";
 import { DataTable } from "@/components/shared/data-table";
 import {
   useGroup,
   useGroupMembers,
   useGroupMessages,
   useSendMessageToGroup,
-  useSetGroupMetadata,
+  usePatchGroupMetadata,
   type GroupMember,
 } from "@/hooks/use-groups";
 import { formatDate, formatNumber } from "@/lib/utils";
@@ -28,7 +29,7 @@ export default function GroupDetail() {
   const [includeUpdate, setIncludeUpdate] = useState(false);
   const { data: messages } = useGroupMessages(groupId!, messagesPage, includeUpdate);
   const sendMessage = useSendMessageToGroup();
-  const setMetadata = useSetGroupMetadata();
+  const patchMetadata = usePatchGroupMetadata();
 
   const [messageText, setMessageText] = useState("");
 
@@ -49,8 +50,6 @@ export default function GroupDetail() {
       </div>
     );
   }
-
-  const groupMetadata = group.metadata ?? {};
 
   const handleSendMessage = () => {
     if (messageText && groupId) {
@@ -109,7 +108,10 @@ export default function GroupDetail() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={group.name ?? "Unknown"} description={`ID: ${group.group_id}`}>
+      <PageHeader
+        title={group.name ?? "Untitled"}
+        description={`${group.chat_type === "private" ? "Private chat" : "Group"} · ID: ${group.group_id}`}
+      >
         <Button
           variant="ghost"
           onClick={() => navigate("/groups", { viewTransition: true })}
@@ -127,6 +129,22 @@ export default function GroupDetail() {
             <div className="flex justify-between">
               <span className="text-muted-foreground">Group ID</span>
               <span className="font-mono text-xs">{group.group_id}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Type</span>
+              {group.chat_type === "private" ? (
+                <span className="flex items-center gap-2">
+                  <Badge variant="secondary">DM</Badge>
+                  <button
+                    className="text-sm text-primary hover:underline"
+                    onClick={() => navigate(`/bakchods/${group.group_id}`, { viewTransition: true })}
+                  >
+                    View user
+                  </button>
+                </span>
+              ) : (
+                <span>Group</span>
+              )}
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Created</span>
@@ -166,8 +184,6 @@ export default function GroupDetail() {
           </CardContent>
         </Card>
       </div>
-
-      <GroupCommandSettings groupId={group.group_id} metadata={groupMetadata} />
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-4">
@@ -256,11 +272,10 @@ export default function GroupDetail() {
       </Card>
 
       <MetadataEditor
-        metadata={groupMetadata}
-        isPending={setMetadata.isPending}
-        onSave={(metadataJson) => {
-          setMetadata.mutate({ groupId: group.group_id, metadata: metadataJson });
-        }}
+        metadata={group.metadata}
+        schema={GROUP_SCHEMA}
+        isPending={patchMetadata.isPending}
+        onSave={(patch) => patchMetadata.mutateAsync({ groupId: group.group_id, patch })}
       />
     </div>
   );

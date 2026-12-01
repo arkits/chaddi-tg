@@ -1,5 +1,11 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api-client";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { api, type MetadataPatch } from "@/lib/api-client";
+import type { ChatType } from "@/hooks/use-groups";
 
 export interface Bakchod {
   tg_id: string;
@@ -21,16 +27,21 @@ export interface BakchodsResponse {
 
 export interface BakchodGroup {
   group_id: string;
-  name: string;
+  name: string | null;
+  chat_type: ChatType;
   created: string;
   updated: string;
 }
 
-export function useBakchods(pageNumber: number = 1) {
+export function useBakchods(pageNumber: number = 1, search: string = "") {
   return useQuery({
-    queryKey: ["bakchods", pageNumber],
-    queryFn: () =>
-      api.get<BakchodsResponse>(`/api/bakchods?page_number=${pageNumber}`),
+    queryKey: ["bakchods", "list", pageNumber, search],
+    queryFn: () => {
+      const params = new URLSearchParams({ page_number: String(pageNumber) });
+      if (search) params.set("search", search);
+      return api.get<BakchodsResponse>(`/api/bakchods?${params}`);
+    },
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -71,21 +82,15 @@ export function useSetBakchodRokda() {
   });
 }
 
-export function useSetBakchodMetadata() {
+export function usePatchBakchodMetadata() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({
-      bakchodId,
-      metadata,
-    }: {
-      bakchodId: string;
-      metadata: string;
-    }) =>
-      api.post("/api/bakchod/metadata", {
-        bakchod_id: bakchodId,
-        metadata,
-      }),
+    mutationFn: ({ bakchodId, patch }: { bakchodId: string; patch: MetadataPatch }) =>
+      api.post<{ metadata: Record<string, unknown> }>(
+        `/api/bakchods/${bakchodId}/metadata`,
+        patch
+      ),
     onSuccess: (_, { bakchodId }) => {
       queryClient.invalidateQueries({ queryKey: ["bakchods", bakchodId] });
     },
