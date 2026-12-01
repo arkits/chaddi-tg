@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from starlette.exceptions import HTTPException
@@ -87,3 +88,34 @@ def test_unhandled_route_error_is_sent_to_posthog(monkeypatch):
     args, kwargs = mock_analytics.capture_exception.call_args
     assert str(args[0]) == "boom"
     assert kwargs["properties"]["path"] == "/api/__boom"
+
+
+def _server_config(host):
+    config = MagicMock()
+    config.get = lambda section, option, fallback=None: host if host is not None else fallback
+    return config
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        (None, ["0.0.0.0"]),
+        ("127.0.0.1", ["127.0.0.1"]),
+        ("127.0.0.1, 100.82.97.113", ["127.0.0.1", "100.82.97.113"]),
+        (" , ", ["0.0.0.0"]),
+    ],
+)
+def test_get_bind_hosts(monkeypatch, host, expected):
+    monkeypatch.setattr(server, "app_config", _server_config(host))
+
+    assert server.get_bind_hosts() == expected
+
+
+def test_build_sockets_binds_each_host():
+    sockets = server.build_sockets(["127.0.0.1"], 0)
+    try:
+        assert len(sockets) == 1
+        assert sockets[0].getsockname()[0] == "127.0.0.1"
+    finally:
+        for sock in sockets:
+            sock.close()

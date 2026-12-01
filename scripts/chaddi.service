@@ -10,8 +10,8 @@
 [Unit]
 Description=chaddi-tg Telegram bot
 Documentation=https://github.com/arkits/chaddi-tg
-After=network-online.target postgresql.service
-Wants=network-online.target
+After=network-online.target postgresql.service tailscaled.service
+Wants=network-online.target tailscaled.service
 
 [Service]
 Type=simple

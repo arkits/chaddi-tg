@@ -1,4 +1,5 @@
 import asyncio
+import socket
 from pathlib import Path
 
 import sentry_sdk
@@ -115,16 +116,37 @@ async def serve_frontend(frontend_path: str = ""):
 app = socketio.ASGIApp(socketio_server=sio, other_asgi_app=fastapi_app, socketio_path="socket.io")
 
 
+def get_bind_hosts() -> list[str]:
+    """Addresses to listen on, from SERVER.HOST (comma-separated).
+
+    The web UI has no login, so prod binds to localhost (Prometheus scrapes
+    /metrics there) and the Tailscale IP only, e.g. `HOST = 127.0.0.1,100.x.y.z`.
+    """
+    raw = app_config.get("SERVER", "HOST", fallback="0.0.0.0")
+    hosts = [host.strip() for host in str(raw).split(",") if host.strip()]
+    return hosts or ["0.0.0.0"]
+
+
+def build_sockets(hosts: list[str], port: int) -> list[socket.socket]:
+    sockets = []
+    for host in hosts:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.set_inheritable(True)
+        sockets.append(sock)
+    return sockets
+
+
 async def run_server():
-    config_uvicorn = uvicorn.Config(
-        app,
-        host="0.0.0.0",
-        log_level="warning",
-        port=int(app_config.get("SERVER", "PORT")),
-    )
+    port = int(app_config.get("SERVER", "PORT"))
+    hosts = get_bind_hosts()
+
+    config_uvicorn = uvicorn.Config(app, log_level="warning", port=port)
     server = uvicorn.Server(config_uvicorn)
     logger.info(
-        "[server] Starting Server on http://localhost:{}",
-        app_config.get("SERVER", "PORT"),
+        "[server] Starting Server on {}",
+        ", ".join(f"http://{host}:{port}" for host in hosts),
     )
-    await server.serve()
+    await server.serve(sockets=build_sockets(hosts, port))
