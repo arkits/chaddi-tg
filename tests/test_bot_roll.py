@@ -1,8 +1,10 @@
+import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from telegram import Chat, Message, Update, User
-from telegram.ext import ContextTypes
+from telegram.error import BadRequest
+from telegram.ext import ContextTypes, ExtBot
 
 from src.bot.handlers import roll
 
@@ -38,9 +40,8 @@ def mock_update():
 def mock_context():
     """Create a mock ContextTypes object for testing."""
     context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
-    context.bot = MagicMock()
-    context.bot.send_message = AsyncMock()
-    context.bot.kick_chat_member = AsyncMock()
+    # spec'd so that calling a method PTB doesn't have fails here too
+    context.bot = MagicMock(spec=ExtBot)
     context.job_queue = MagicMock()
     context.job_queue.jobs.return_value = []
     context.job_queue.run_once = MagicMock()
@@ -733,3 +734,65 @@ async def test_handle_dice_rolls_winrar_with_string_prize(mock_update, mock_cont
         assert mock_roller.rokda == 750.0
         mock_logger.error.assert_not_called()
         mock_update.message.reply_text.assert_awaited_once()
+
+
+@pytest.fixture
+def kick_roll():
+    """A winning kick_user roll, with the DB layer mocked out."""
+    with (
+        patch("src.bot.handlers.roll.roll_dao") as mock_roll_dao,
+        patch("src.bot.handlers.roll.bakchod_dao") as mock_bakchod_dao,
+        patch("src.bot.handlers.roll.group_dao") as mock_group_dao,
+        patch("src.bot.handlers.roll.util") as mock_util,
+        patch("src.bot.handlers.roll._generate_pretty_roll_description", return_value="desc"),
+    ):
+        mock_util.extract_pretty_name_from_bakchod.return_value = "victim"
+
+        mock_roll = MagicMock()
+        mock_roll.winrar = None
+        mock_roll.expiry = datetime.datetime.now() + datetime.timedelta(hours=1)
+        mock_roll.goal = "4"
+        mock_roll.prize = "650"
+        mock_roll.rule = "kick_user"
+        mock_roll.victim.tg_id = 42
+        mock_roll_dao.get_roll_by_group_id.return_value = mock_roll
+
+        mock_roller = MagicMock()
+        mock_roller.metadata = {}
+        mock_roller.rokda = 100.0
+        mock_bakchod_dao.get_bakchod_from_update.return_value = mock_roller
+
+        yield mock_roll, mock_group_dao
+
+
+@pytest.mark.asyncio
+async def test_handle_dice_rolls_kicks_victim_temporarily(mock_update, mock_context, kick_roll):
+    mock_roll, mock_group_dao = kick_roll
+
+    await roll.handle_dice_rolls(4, mock_update, mock_context)
+
+    mock_context.bot.ban_chat_member.assert_awaited_once()
+    kwargs = mock_context.bot.ban_chat_member.await_args.kwargs
+    assert kwargs["user_id"] == 42
+
+    # Telegram bans forever if until_date is under 30s away. PTB reads naive datetimes as
+    # UTC, so a naive local time would land in the past on a server west of Greenwich.
+    assert kwargs["until_date"].tzinfo is not None
+    remaining = kwargs["until_date"] - datetime.datetime.now(datetime.UTC)
+    assert datetime.timedelta(seconds=45) < remaining <= datetime.timedelta(seconds=60)
+
+    mock_group_dao.remove_bakchod_from_group.assert_called_once_with(
+        mock_roll.victim, mock_update.message.chat.id
+    )
+    mock_update.message.reply_text.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_handle_dice_rolls_kick_without_permission(mock_update, mock_context, kick_roll):
+    _, mock_group_dao = kick_roll
+    mock_context.bot.ban_chat_member.side_effect = BadRequest("Not enough rights")
+
+    await roll.handle_dice_rolls(4, mock_update, mock_context)
+
+    mock_group_dao.remove_bakchod_from_group.assert_not_called()
+    assert "not able to kick" in mock_context.bot.send_message.await_args.kwargs["text"]

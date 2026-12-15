@@ -14,7 +14,7 @@ logger.configure(patcher=sentry_filters.scrub_loguru_record)
 # Initialize Sentry SDK BEFORE importing any modules that use OpenAI
 # This ensures Sentry can instrument the OpenAI client when it's created
 sentry_sdk.init(
-    dsn="https://b28179ae59e491947ce4cb052ab4c3fc@o425745.ingest.us.sentry.io/4510605721141248",
+    dsn=sentry_filters.get_dsn(app_config),
     # Add data like request headers and IP for users,
     # see https://docs.sentry.io/platforms/python/data-management/data-collected/ for more info
     send_default_pii=True,

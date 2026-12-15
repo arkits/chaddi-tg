@@ -1,3 +1,5 @@
+import configparser
+
 from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
 
 from src.domain import sentry_filters
@@ -38,6 +40,41 @@ def test_keeps_other_telegram_errors():
     event = {"logger": "telegram.ext.Updater"}
 
     assert sentry_filters.before_send(event, hint_for(BadRequest("nope"))) == event
+
+
+NO_RIGHTS = "Not enough rights to send text messages to the chat"
+
+
+def test_drops_missing_send_rights_logged_as_text():
+    event = {
+        "logger": "src.bot.handlers.rokda",
+        "logentry": {"message": f"Caught Exception in rokda.handle - e={NO_RIGHTS}"},
+    }
+
+    assert sentry_filters.before_send(event, {}) is None
+
+
+def test_drops_missing_send_rights_exceptions():
+    event = {"logger": "src.bot.handlers.roll"}
+
+    assert sentry_filters.before_send(event, hint_for(BadRequest(NO_RIGHTS))) is None
+
+
+def test_keeps_other_missing_rights():
+    event = {
+        "logger": "src.bot.handlers.roll",
+        "logentry": {"message": "Not enough rights to restrict/unrestrict chat member"},
+    }
+
+    assert sentry_filters.before_send(event, {}) == event
+
+
+def test_get_dsn_requires_a_configured_environment():
+    app_config = configparser.ConfigParser()
+    assert sentry_filters.get_dsn(app_config) is None
+
+    app_config.read_string("[SENTRY]\nENVIRONMENT = production")
+    assert sentry_filters.get_dsn(app_config) == sentry_filters.DSN
 
 
 TOKEN = "123456789:AAFakeTokenFakeTokenFakeTokenFake12"

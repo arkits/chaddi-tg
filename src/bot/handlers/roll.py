@@ -19,6 +19,7 @@ ROLL_TYPES = [
     "kick_user",
 ]
 PRETTY_ROLL_MAPPING = {"mute_user": "mute", "auto_mom": "/mom", "kick_user": "kick"}
+KICK_BAN_DURATION = datetime.timedelta(seconds=60)
 DEBUG = False
 
 app_config = config.get_config()
@@ -253,9 +254,12 @@ async def handle_dice_rolls(dice_value, update, context):
                         text="BYEEEEEEEEEEEE " + util.extract_pretty_name_from_bakchod(victim),
                     )
 
-                    # refer to https://python-telegram-bot.readthedocs.io/en/stable/telegram.bot.html#telegram.Bot.kick_chat_member
-                    ban_until = datetime.datetime.now() + datetime.timedelta(seconds=31)
-                    await context.bot.kick_chat_member(
+                    # Telegram has no plain "kick", so ban the victim briefly. A ban ending less
+                    # than 30s from now is treated as permanent, and PTB reads naive datetimes as
+                    # UTC - so this has to be timezone aware, with some slack for a slow request.
+                    # refer to https://docs.python-telegram-bot.org/en/stable/telegram.bot.html#telegram.Bot.ban_chat_member
+                    ban_until = datetime.datetime.now(datetime.UTC) + KICK_BAN_DURATION
+                    await context.bot.ban_chat_member(
                         chat_id=group_id, user_id=victim.tg_id, until_date=ban_until
                     )
 
