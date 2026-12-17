@@ -721,6 +721,39 @@ async def test_handle_saves_conversation_to_logged_usage(
     usage.save.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_handle_gives_tools_the_usage_and_attached_images(
+    mock_update, mock_context, ready, mock_llm_client
+):
+    """So a reply to a generated photo can edit that photo"""
+    mock_update.message.reply_to_message = _tg_message(10, "chaddi", caption="a grape reaper")
+    mock_update.message.reply_to_message.photo = [_photo(b"reaper")]
+
+    usage = MagicMock(metadata=None)
+    with (
+        patch("src.bot.handlers.ai.dc.log_command_usage", return_value=usage),
+        patch("src.bot.handlers.ai.ai_tools.build_tools") as build_tools,
+    ):
+        await ai.handle(mock_update, mock_context, question="more grapes! no bones")
+
+    tool_context = build_tools.call_args.args[0]
+    assert tool_context.command_usage is usage
+    assert [i.data for i in tool_context.attached_images] == [b"reaper"]
+
+
+@pytest.mark.asyncio
+async def test_handle_keeps_image_ids_recorded_by_tools(
+    mock_update, mock_context, ready, mock_llm_client
+):
+    mock_context.args = ["draw", "a", "cat"]
+    usage = MagicMock(metadata={"image_message_ids": [900]})
+    with patch("src.bot.handlers.ai.dc.log_command_usage", return_value=usage):
+        await ai.handle(mock_update, mock_context)
+
+    assert usage.metadata["image_message_ids"] == [900]
+    assert usage.metadata["response_message_ids"] == [790]
+
+
 # --- Caption commands -------------------------------------------------------
 
 

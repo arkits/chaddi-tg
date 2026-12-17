@@ -205,6 +205,10 @@ async def handle(
             request_message_id=message.message_id,
             user_id=message.from_user.id,
             user_name=user_name,
+            command_usage=command_usage,
+            attached_images=[
+                f.attachment for f in files if f.attachment is not None and f.attachment.is_image
+            ],
         )
 
         # Generate response with streaming
@@ -380,7 +384,9 @@ def _build_system_prompt(
         "the chat, or open a photo or file from an earlier message.",
         "- fetch_url: read a link someone shared.",
         "- set_reminder, create_poll, generate_image: these act in the chat (and images "
-        "cost ₹okda), so only use them when someone asks for that.",
+        "cost ₹okda), so only use them when someone asks for that. When someone replies to "
+        'a picture asking for changes to it (eg. "make it blue"), that is asking for one: '
+        "call generate_image with edit_attached_images.",
         "- remember / forget: keep the group's notes up to date.",
         "Use tools when they help answer better - you can call several, one after another. "
         "When you do something (set a reminder, post a poll), say so briefly.",

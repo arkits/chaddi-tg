@@ -143,6 +143,25 @@ def response_message_ids(usage: CommandUsage) -> list[str]:
     return [str(i) for i in ids]
 
 
+def image_message_ids(usage: CommandUsage) -> list[str]:
+    """The ids of the photos the bot generated and posted for an /ai request."""
+    ids = (usage.metadata or {}).get("image_message_ids")
+    return [str(i) for i in ids] if isinstance(ids, list) else []
+
+
+def record_image_message(usage: CommandUsage, message_id: int):
+    """
+    Remember that the bot posted a generated image for an /ai request.
+
+    Saved as soon as the image is posted rather than with the rest of the exchange,
+    since people can reply to it while the text response is still being written.
+    """
+    metadata = usage.metadata or {}
+    metadata["image_message_ids"] = [*metadata.get("image_message_ids", []), message_id]
+    usage.metadata = metadata
+    usage.save()
+
+
 def find_ai_exchange(chat_id: int | str, message_id: int | str) -> CommandUsage | None:
     """Find the /ai exchange the bot sent a message as part of, if it was one."""
     usages = (
@@ -154,7 +173,7 @@ def find_ai_exchange(chat_id: int | str, message_id: int | str) -> CommandUsage 
         .limit(AI_RESPONSE_LOOKBACK)
     )
     for usage in usages:
-        if str(message_id) in response_message_ids(usage):
+        if str(message_id) in response_message_ids(usage) + image_message_ids(usage):
             return usage
     return None
 

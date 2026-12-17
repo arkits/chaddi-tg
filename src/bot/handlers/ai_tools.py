@@ -3,7 +3,7 @@
 import asyncio
 import ipaddress
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from typing import ClassVar
@@ -13,7 +13,7 @@ import requests
 from loguru import logger
 from telegram import ReplyParameters
 
-from src.db import Bakchod, message_dao
+from src.db import Bakchod, CommandUsage, message_dao
 from src.domain import ai, util
 
 from . import ai_files, ai_history, remind
@@ -31,6 +31,8 @@ FETCH_USER_AGENT = "Mozilla/5.0 (compatible; ChaddiBot/1.0; +https://github.com/
 
 # Actions are capped per request, and some cost ₹okda on top of the /ai fee
 MAX_IMAGES_PER_REQUEST = 1
+# How many attached images an edit can work from - the default image model takes up to 3
+MAX_REFERENCE_IMAGES = 3
 MAX_POLLS_PER_REQUEST = 1
 MAX_REMINDERS_PER_REQUEST = 3
 MAX_MEMORY_CHANGES_PER_REQUEST = 5
@@ -51,6 +53,10 @@ class ToolContext:
     request_message_id: int
     user_id: int
     user_name: str
+    # The CommandUsage logged for this request, if that worked
+    command_usage: CommandUsage | None = None
+    # Images on the request and the message it replies to
+    attached_images: list[ai.LLMAttachment] = field(default_factory=list)
     images_generated: int = 0
     polls_created: int = 0
     reminders_set: int = 0
@@ -439,17 +445,23 @@ def _refund(user_id, amount: int):
 
 
 def generate_image_tool(ctx: ToolContext) -> ai.LLMTool:
-    async def generate_image(prompt: str) -> str:
+    async def generate_image(prompt: str, edit_attached_images: bool = False) -> str:
         if ctx.images_generated >= MAX_IMAGES_PER_REQUEST:
             return f"Error: at most {MAX_IMAGES_PER_REQUEST} image per request."
         prompt = (prompt or "").strip()
         if not prompt:
             return "Error: the prompt is empty."
+        references = ctx.attached_images[:MAX_REFERENCE_IMAGES] if edit_attached_images else []
+        if edit_attached_images and not references:
+            return (
+                "Error: there's no image attached to edit. Ask them to reply to the image, "
+                "or leave out edit_attached_images to draw a new one."
+            )
         if not util.paywall_user(ctx.user_id, IMAGE_COST):
             return f"Error: {ctx.user_name} doesn't have the {IMAGE_COST} ₹okda an image costs."
 
         try:
-            image = await ai.generate_image(prompt)
+            image = await ai.generate_image(prompt, references=references)
             sent = await ctx.bot.send_photo(
                 chat_id=ctx.chat_id,
                 photo=image.data,
@@ -461,6 +473,11 @@ def generate_image_tool(ctx: ToolContext) -> ai.LLMTool:
             raise
 
         ctx.images_generated += 1
+        if ctx.command_usage is not None:
+            try:
+                ai_history.record_image_message(ctx.command_usage, sent.message_id)
+            except Exception as e:
+                logger.warning(f"[ai] Failed to record image message: {e}")
         return (
             f"The image was posted to the chat as message #{sent.message_id} "
             f"({IMAGE_COST} ₹okda charged). Don't describe it in detail - they can see it."
@@ -469,16 +486,28 @@ def generate_image_tool(ctx: ToolContext) -> ai.LLMTool:
     return ai.LLMTool(
         name="generate_image",
         description=(
-            f"Generate an image from a text prompt and post it to the chat. Costs the "
-            f"requester {IMAGE_COST} ₹okda, so only use it when someone asks for a picture."
+            "Generate an image from a text prompt, or edit the images attached to the "
+            f"request, and post it to the chat. Costs the requester {IMAGE_COST} ₹okda, so "
+            "only use it when someone asks for a picture or for changes to one."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "prompt": {
                     "type": "string",
-                    "description": "A detailed description of the image to generate.",
-                }
+                    "description": (
+                        "A detailed description of the image to generate. For an edit, what "
+                        "to change and what to keep the same."
+                    ),
+                },
+                "edit_attached_images": {
+                    "type": "boolean",
+                    "description": (
+                        "Work from the images in <attachments> (on the request or the message "
+                        "it replies to) instead of starting from scratch. Set it when someone "
+                        "wants an existing picture changed. Defaults to false."
+                    ),
+                },
             },
             "required": ["prompt"],
             "additionalProperties": False,

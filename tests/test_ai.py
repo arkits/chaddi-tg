@@ -820,6 +820,21 @@ class TestCompleteAndImages:
 
     @pytest.mark.anyio
     @patch("src.domain.ai.requests.post")
+    async def test_generate_image_with_references(self, mock_post):
+        mock_post.return_value.ok = True
+        mock_post.return_value.json.return_value = {
+            "data": [{"b64_json": base64.b64encode(b"png").decode()}]
+        }
+
+        await ai.generate_image("no bones", references=[ai.LLMAttachment(b"jpg", "image/jpeg")])
+
+        url = "data:image/jpeg;base64," + base64.b64encode(b"jpg").decode()
+        assert mock_post.call_args.kwargs["json"]["input_references"] == [
+            {"type": "image_url", "image_url": {"url": url}}
+        ]
+
+    @pytest.mark.anyio
+    @patch("src.domain.ai.requests.post")
     async def test_generate_image_error(self, mock_post):
         mock_post.return_value.ok = False
         mock_post.return_value.status_code = 402

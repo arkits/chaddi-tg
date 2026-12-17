@@ -382,6 +382,68 @@ async def test_generate_image_refunds_on_failure(ctx):
     assert ctx.images_generated == 0
 
 
+@pytest.mark.asyncio
+async def test_generate_image_records_the_photo_right_away(ctx):
+    """So a reply to the photo is recognised even before the text answer is done"""
+    ctx.command_usage = MagicMock(metadata=None)
+    with (
+        patch("src.bot.handlers.ai_tools.util.paywall_user", return_value=True),
+        patch(
+            "src.bot.handlers.ai_tools.ai.generate_image",
+            new=AsyncMock(return_value=LLMAttachment(b"png", "image/png")),
+        ),
+    ):
+        await _tool(ctx, "generate_image").handler(prompt="a cat")
+
+    assert ctx.command_usage.metadata == {"image_message_ids": [900]}
+    ctx.command_usage.save.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_generate_image_survives_failing_to_record(ctx):
+    """The photo is already posted and paid for - don't refund or report an error"""
+    ctx.command_usage = MagicMock(metadata=None)
+    ctx.command_usage.save.side_effect = RuntimeError("db down")
+    with (
+        patch("src.bot.handlers.ai_tools.util.paywall_user", return_value=True),
+        patch(
+            "src.bot.handlers.ai_tools.ai.generate_image",
+            new=AsyncMock(return_value=LLMAttachment(b"png", "image/png")),
+        ),
+        patch("src.bot.handlers.ai_tools.Bakchod") as mock_bakchod,
+    ):
+        result = await _tool(ctx, "generate_image").handler(prompt="a cat")
+
+    assert "message #900" in result
+    assert not mock_bakchod.get_by_id.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edit", [True, False])
+async def test_generate_image_only_passes_attached_images_for_edits(ctx, edit):
+    ctx.attached_images = [LLMAttachment(bytes([i]), "image/jpeg") for i in range(5)]
+    generate = AsyncMock(return_value=LLMAttachment(b"png", "image/png"))
+    with (
+        patch("src.bot.handlers.ai_tools.util.paywall_user", return_value=True),
+        patch("src.bot.handlers.ai_tools.ai.generate_image", new=generate),
+    ):
+        await _tool(ctx, "generate_image").handler(prompt="no bones", edit_attached_images=edit)
+
+    expected = ctx.attached_images[: ai_tools.MAX_REFERENCE_IMAGES] if edit else []
+    generate.assert_called_once_with("no bones", references=expected)
+
+
+@pytest.mark.asyncio
+async def test_generate_image_edit_without_images_is_not_charged(ctx):
+    with patch("src.bot.handlers.ai_tools.util.paywall_user") as paywall:
+        result = await _tool(ctx, "generate_image").handler(
+            prompt="no bones", edit_attached_images=True
+        )
+
+    assert "no image attached" in result
+    assert not paywall.called
+
+
 # --- create_poll ------------------------------------------------------------
 
 

@@ -155,6 +155,21 @@ def test_find_ai_exchange(mock_command_usage):
     assert ai_history.is_ai_response(456, "50") is True
 
 
+@patch("src.bot.handlers.ai_history.CommandUsage")
+def test_generated_images_count_as_ai_responses(mock_command_usage):
+    query = mock_command_usage.select.return_value
+    query.where.return_value = query
+    query.order_by.return_value.limit.return_value = [
+        # Still being answered - only the image has been posted so far
+        _usage(3, image_message_ids=[61]),
+        _usage(2, response_message_ids=[50], image_message_ids=[51]),
+    ]
+
+    assert ai_history.is_ai_response(456, 61) is True
+    assert ai_history.is_ai_response(456, 51) is True
+    assert ai_history.is_ai_response(456, 52) is False
+
+
 @patch("src.bot.handlers.ai_history.find_ai_exchange", side_effect=RuntimeError("db down"))
 def test_is_ai_response_errors_are_false(mock_find):
     assert ai_history.is_ai_response(456, 1) is False

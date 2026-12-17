@@ -618,14 +618,25 @@ class LLMClient:
         return response_text
 
 
-async def generate_image(prompt: str) -> LLMAttachment:
-    """Generate an image from a text prompt with OpenRouter's image API."""
+async def generate_image(
+    prompt: str, references: list[LLMAttachment] | None = None
+) -> LLMAttachment:
+    """
+    Generate an image from a text prompt with OpenRouter's image API.
+
+    Args:
+        prompt: What to draw, or what to change about the references.
+        references: Existing images to edit or work from.
+    """
+    payload: dict = {"model": OPENROUTER_IMAGE_MODEL, "prompt": prompt}
+    if references:
+        payload["input_references"] = [r.to_openai() for r in references]
 
     def post() -> dict:
         response = requests.post(
             f"{OPENROUTER_BASE_URL}/images",
             headers={"Authorization": f"Bearer {app_config.get('OPENROUTER', 'API_KEY')}"},
-            json={"model": OPENROUTER_IMAGE_MODEL, "prompt": prompt},
+            json=payload,
             timeout=120,
         )
         if not response.ok:
