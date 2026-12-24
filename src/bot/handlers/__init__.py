@@ -7,7 +7,6 @@ from . import (
     bs,
     chutiya,
     daan,
-    dalle,
     defaults,
     errors,
     gamble,

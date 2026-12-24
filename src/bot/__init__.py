@@ -102,7 +102,6 @@ async def run_telegram_bot():
     application.add_handler(command_handler("translate", handlers.translate.handle))
     application.add_handler(command_handler("tynm", handlers.tynm.handle))
     application.add_handler(command_handler("ytdl", handlers.ytdl.handle))
-    application.add_handler(command_handler("dalle", handlers.dalle.handle))
     application.add_handler(command_handler("pic", handlers.pic.handle))
 
     application.add_handler(command_handler("ask", handlers.ask.handle))

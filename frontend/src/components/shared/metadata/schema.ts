@@ -57,11 +57,6 @@ export const STRAY_KEY_REASON =
 export const BAKCHOD_SCHEMA: MetadataSchema = {
   sections: [
     {
-      id: "access",
-      title: "Access",
-      description: "Commands this user is allowed to run.",
-    },
-    {
       id: "effects",
       title: "Roll effects",
       description:
@@ -79,15 +74,6 @@ export const BAKCHOD_SCHEMA: MetadataSchema = {
     },
   ],
   fields: [
-    {
-      key: "dalle",
-      label: "DALL·E access",
-      description: "Allows /dalle image generation.",
-      kind: "boolean",
-      section: "access",
-      empty: () => true,
-      source: "handlers/dalle.py",
-    },
     {
       key: "censored",
       label: "Censored",

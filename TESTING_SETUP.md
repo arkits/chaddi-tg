@@ -41,7 +41,6 @@ Testing framework has been successfully set up for chaddi-tg Python project with
 #### Bot Handler Tests
     - `tests/test_bot_handlers.py` - Bot command handler tests (9 tests)
     - `tests/test_bot_ai.py` - AI handler tests (12 tests) - coverage: 88%
-    - `tests/test_bot_dalle.py` - DALL-E handler tests (7 tests) - coverage: 58%
     - `tests/test_bot_musiclinks.py` - Music links handler tests (17 tests) - coverage: 100%
      - `tests/test_bot_sutta.py` - Sutta handler tests (5 tests) - coverage: 77%
      - `tests/test_bot_ytdl.py` - YouTube downloader tests (8 tests) - coverage: 88%
@@ -126,7 +125,6 @@ Testing framework has been successfully set up for chaddi-tg Python project with
 
 ### Medium Coverage Modules (50-80%)
 - src/db/group_dao.py: 82% (37/45 statements)
-- src/bot/handlers/dalle.py: 58% (39/67 statements)
 - src/bot/handlers/webm.py: 61% (23/59 statements)
 - src/bot/handlers/weather.py: 43% (58/136 statements)
 - src/bot/handlers/quotes.py: 68% (62/91 statements)
@@ -601,7 +599,6 @@ Add tests for:
 ### Priority 4: Complex Handlers (aim: 30-40%)
 Add tests with extensive mocking for:
 - src/bot/handlers/ai.py - OpenAI integration (23% → target 40%)
-- src/bot/handlers/dalle.py - Image generation (19% → target 35%)
 - src/bot/handlers/pic.py - Image processing (14% → target 30%)
 - src/bot/handlers/ytdl.py - YouTube downloader (23% → target 35%)
 - src/bot/handlers/weather.py - Weather API (15% → target 30%)
@@ -652,4 +649,4 @@ Add tests with extensive mocking for:
 - NLP magic word extraction not tested (spacy dependency)
 - Async job handlers not fully tested (remind.py)
 - Media processing handlers require extensive mocking
-- External API handlers (AI, DALL-E, weather) need integration tests
+- External API handlers (AI, weather) need integration tests

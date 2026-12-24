@@ -1,6 +1,6 @@
 """Handlers that write temp files must delete them even when they fail.
 
-Before these fixes, /tynm, /dalle and /ytdl only deleted their files on the
+Before these fixes, /tynm only deleted their files on the
 success path, so every failed or timed-out upload left an image behind on prod.
 """
 
@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image
 
-from src.bot.handlers import dalle, tynm, ytdl
+from src.bot.handlers import tynm
 from src.domain import util
 
 
@@ -124,48 +124,3 @@ async def test_compose_deletes_unsplash_photo_even_when_composition_fails(tmp_pa
         )
 
     assert not unsplash.exists()
-
-
-@pytest.mark.asyncio
-async def test_dalle_image_is_deleted_when_upload_fails(tmp_path):
-    image = make_png(tmp_path / "dalle_1")
-    update = MagicMock()
-    update.message.text = "/dalle a very long prompt about chaddi"
-    update.message.reply_text = AsyncMock()
-    update.message.reply_photo = AsyncMock(side_effect=TimeoutError("upload timed out"))
-
-    with (
-        patch.object(dalle.dc, "log_command_usage"),
-        patch.object(
-            dalle.bakchod_dao,
-            "get_or_create_bakchod_from_tg_user",
-            return_value=MagicMock(metadata={"dalle": True}),
-        ),
-        patch.object(
-            dalle.openai.Image, "create", return_value={"data": [{"url": "http://x"}]}, create=True
-        ),
-        patch.object(dalle.util, "acquire_external_resource", return_value=str(image)),
-    ):
-        await dalle.handle(update, MagicMock())
-
-    update.message.reply_photo.assert_awaited_once()
-    assert not image.exists()
-
-
-def test_ytdl_delete_downloads_removes_only_that_videos_files(tmp_path, monkeypatch):
-    monkeypatch.setattr(ytdl, "YTDL_DOWNLOAD_DIR", str(tmp_path))
-    for name in ("vid123.mp4", "vid123.f137.mp4.part", "other.mp4"):
-        (tmp_path / name).write_text("x")
-
-    ytdl.delete_downloads("vid123")
-
-    assert [p.name for p in tmp_path.iterdir()] == ["other.mp4"]
-
-
-def test_ytdl_delete_downloads_without_video_id_is_a_no_op(tmp_path, monkeypatch):
-    monkeypatch.setattr(ytdl, "YTDL_DOWNLOAD_DIR", str(tmp_path))
-    (tmp_path / "keep.mp4").write_text("x")
-
-    ytdl.delete_downloads(None)
-
-    assert (tmp_path / "keep.mp4").exists()

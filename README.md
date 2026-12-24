@@ -17,7 +17,6 @@ Chaddi Bot is a comprehensive Telegram bot designed to enhance group chats with 
 ### 🤖 AI & Utilities
 - **Music Link Converter**: Automatically detects music links (Spotify, Apple Music, YouTube, etc.) and provides links for all other platforms.
 - **`/ask`**: Ask ChatGPT anything! (Costs ₹okda).
-- **`/dalle`**: Generate images using DALL-E.
 - **`/translate`**: Translate any message into English.
 - **WebM to MP4**: Automatically converts WebM videos to MP4 for better compatibility.
 
