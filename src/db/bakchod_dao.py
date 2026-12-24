@@ -1,7 +1,7 @@
 import datetime
 
 from loguru import logger
-from peewee import DoesNotExist
+from peewee import DoesNotExist, fn
 from telegram import Update, User
 
 from src.domain import util
@@ -47,12 +47,12 @@ def get_or_create_bakchod_from_tg_user(user: User) -> Bakchod:
     return _get_or_create_bakchod(tg_id, username, pretty_name)
 
 
-def get_bakchod_by_username(username: str) -> Bakchod:
-    try:
-        exists_in_db = Bakchod.get(Bakchod.username == username)
+def get_bakchod_by_username(username: str) -> Bakchod | None:
+    """Look a user up by username, with or without the @. Telegram ignores case, so do we."""
+    username = username.strip().removeprefix("@")
 
-        if exists_in_db is not None:
-            return exists_in_db
+    try:
+        return Bakchod.get(fn.LOWER(Bakchod.username) == username.lower())
 
     except DoesNotExist:
         logger.warning("[db] username={} DoesNotExist", username)

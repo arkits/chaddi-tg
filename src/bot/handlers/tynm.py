@@ -1,3 +1,4 @@
+import asyncio
 import math
 import os
 import random
@@ -1026,7 +1027,9 @@ async def compose_text_reply_poster(
     img = add_lotus_watermark(img)
 
     try:
-        unsplash_photo_path = util.fetch_random_unsplash_photo_path(width, height)
+        unsplash_photo_path = await asyncio.to_thread(
+            util.fetch_random_unsplash_photo_path, width, height
+        )
         if unsplash_photo_path:
             img = blend_unsplash_texture(img, unsplash_photo_path, width, height)
     except Exception as e:

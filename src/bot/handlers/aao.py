@@ -27,13 +27,6 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error("[aao] initiator_id was None!")
             return
 
-        if not util.paywall_user(initiator_id, COMMAND_COST):
-            await update.message.reply_text(
-                f"Sorry! You don't have enough ₹okda! Each `/aao` costs {COMMAND_COST} ₹okda.",
-                parse_mode=ParseMode.MARKDOWN,
-            )
-            return
-
         target_message = mom_spacy.extract_target_message(update)
         if target_message is None:
             logger.info("[aao] target_message was None!")
@@ -42,6 +35,14 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         magic_word = util.extract_magic_word(target_message)
         if magic_word is None:
             logger.info("[aao] magic_word was None!")
+            return
+
+        # Only charge once we know there's a joke to make
+        if not util.paywall_user(initiator_id, COMMAND_COST):
+            await update.message.reply_text(
+                f"Sorry! You don't have enough ₹okda! Each `/aao` costs {COMMAND_COST} ₹okda.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
             return
 
         support_word = get_support_word()

@@ -1,3 +1,5 @@
+import html
+
 from loguru import logger
 from telegram import Update
 from telegram.constants import ParseMode
@@ -14,23 +16,24 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE, log_to_dc=T
         response = get_chaddi_version()
         logger.info("[version] returning response='{}'", response)
 
-        await update.message.reply_text(response, parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text(response, parse_mode=ParseMode.HTML)
 
 
 def get_chaddi_version():
     v = version.get_version()
 
     response = """
-*chaddi-tg version:* {}
-*Commit ID:* {}
-*Commit Message:* {}
-*Commit Time:* {}
-*Time Started:* {}
-*Uptime:* {}
+<b>chaddi-tg version:</b> {}
+<b>Commit ID:</b> {}
+<b>Commit Message:</b> {}
+<b>Commit Time:</b> {}
+<b>Time Started:</b> {}
+<b>Uptime:</b> {}
 """.format(
         v["semver"],
         v["git_commit_id"],
-        v["git_commit_message"],
+        # Commit messages are free text - full of _ and * and `
+        html.escape(v["git_commit_message"]),
         v["git_commit_time"],
         v["time_service_started"],
         v["pretty_uptime"],

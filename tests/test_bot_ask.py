@@ -30,8 +30,13 @@ def mock_context():
 class TestHandle:
     @pytest.mark.anyio
     async def test_handle_insufficient_rokda(self, mock_update, mock_context):
-        with patch("src.bot.handlers.ask.dc"), patch("src.bot.handlers.ask.util") as mock_util:
+        with (
+            patch("src.bot.handlers.ask.dc"),
+            patch("src.bot.handlers.ask.util") as mock_util,
+            patch.object(Group, "get_by_id") as mock_get_group,
+        ):
             mock_util.paywall_user.return_value = False
+            mock_get_group.return_value = MagicMock(metadata={"enabled_commands": ["ask"]})
 
             await ask.handle(mock_update, mock_context)
 
@@ -54,6 +59,7 @@ class TestHandle:
 
             mock_update.message.reply_text.assert_called()
             assert "not enabled" in mock_update.message.reply_text.call_args[0][0]
+            mock_util.paywall_user.assert_not_called()
 
     @pytest.mark.anyio
     async def test_handle_no_message_provided(self, mock_update, mock_context):

@@ -96,6 +96,7 @@ class TestSetter:
         mock_update.message.text = "/set rokda 1337"
         mock_bakchod = MagicMock(spec=Bakchod)
         mock_bakchod.rokda = 1337
+        mock_bakchod.username = "foo_bar"
         mock_get_bakchod.return_value = mock_bakchod
 
         await setter.handle(mock_update, MagicMock())
@@ -130,6 +131,7 @@ class TestSetter:
         with patch("src.bot.handlers.setter.Bakchod.get_by_id") as mock_get_bakchod:
             mock_bakchod = MagicMock(spec=Bakchod)
             mock_bakchod.rokda = 1337
+            mock_bakchod.username = "foo_bar"
             mock_get_bakchod.return_value = mock_bakchod
 
             await setter.handle(mock_update_with_reply, MagicMock())
@@ -315,6 +317,7 @@ class TestSetter:
         mock_user.id = 123456
         mock_bakchod = MagicMock(spec=Bakchod)
         mock_bakchod.rokda = 1337
+        mock_bakchod.username = "foo_bar"
 
         with patch("src.bot.handlers.setter.Bakchod.get_by_id") as mock_get:
             mock_get.return_value = mock_bakchod
@@ -322,3 +325,16 @@ class TestSetter:
 
             assert "1337" in result
             mock_bakchod.save.assert_called_once()
+
+    def test_set_bakchod_rokda_escapes_markdown_in_name(self):
+        """The reply is Markdown - an unescaped _ made Telegram reject it."""
+        bakchod = MagicMock(spec=Bakchod, username="foo_bar")
+        with patch("src.bot.handlers.setter.Bakchod.get_by_id", return_value=bakchod):
+            result = setter.set_bakchod_rokda(1337, MagicMock(id=1))
+
+        assert "@foo\\_bar" in result
+
+    def test_set_rokda_with_a_non_number(self, mock_update):
+        user = mock_update.message.from_user
+        result = setter.parse_request(["/set", "rokda", "lots"], user, user, mock_update)
+        assert "/set rokda 1337" in result

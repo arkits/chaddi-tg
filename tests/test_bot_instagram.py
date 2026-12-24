@@ -1,3 +1,4 @@
+import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -275,3 +276,20 @@ async def test_handle_short_url(mock_update, mock_context):
                 await instagram.handle(mock_update, mock_context)
 
     mock_from_shortcode.assert_called_once_with(mock_loader.context, "ABC123")
+
+
+def test_is_video_url_ignores_the_query_string():
+    """CDN URLs always have one, so videos were being uploaded as photos."""
+    assert instagram.is_video_url("https://cdn.example.com/v/t50/clip.mp4?_nc_ht=x&oe=1")
+    assert not instagram.is_video_url("https://cdn.example.com/pic.jpg?x=.mp4")
+
+
+def test_unescape_json_string():
+    raw = r"https:\/\/cdn.example.com\/a.mp4?x=1\u0026y=2"
+    assert instagram.unescape_json_string(raw) == "https://cdn.example.com/a.mp4?x=1&y=2"
+
+
+@pytest.mark.parametrize("path", ["reel", "reels", "p", "tv", "some.user/reel"])
+def test_url_regex(path):
+    match = re.search(instagram.INSTAGRAM_URL_REGEX, f"https://www.instagram.com/{path}/DRU3OF/")
+    assert match.group(1) == "DRU3OF"

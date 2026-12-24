@@ -604,16 +604,11 @@ async def get_api_bakchods(request: Request, page_number: int = 1, search: str |
 @router.get("/bakchods/{tg_id}", response_class=JSONResponse)
 async def get_api_bakchod_details(request: Request, tg_id):
     try:
-        if tg_id is None:
-            raise Exception("tg_id was None")
+        b = Bakchod.get_by_id(tg_id)
+        return JSONResponse(content=quick_model_to_dict(b), status_code=200)
 
-        try:
-            b = Bakchod.get_by_id(tg_id)
-            response = quick_model_to_dict(b)
-            return JSONResponse(content=response, status_code=200)
-
-        except Exception:
-            raise Exception("Bakchod not found") from None
+    except DoesNotExist:
+        return handle_http_error("Bakchod not found", 404)
 
     except Exception as e:
         logger.error("Caught Exception - e={}", e)
@@ -639,7 +634,7 @@ def _compute_dashboard_metrics():
     jobs_count = ScheduledJob.select().count()
 
     # Get recent activity stats (last 24 hours)
-    last_24h = datetime.utcnow() - timedelta(hours=24)
+    last_24h = datetime.now() - timedelta(hours=24)
     recent_messages = Message.select().where(Message.time_sent >= last_24h).count()
     recent_bakchods = Bakchod.select().where(Bakchod.lastseen >= last_24h).count()
 
@@ -870,10 +865,10 @@ def _compute_commands_stats():
 
     total_commands = CommandUsage.select().count()
 
-    last_24h = datetime.utcnow() - timedelta(hours=24)
+    last_24h = datetime.now() - timedelta(hours=24)
     recent_commands = CommandUsage.select().where(CommandUsage.executed_at >= last_24h).count()
 
-    last_7d = datetime.utcnow() - timedelta(days=7)
+    last_7d = datetime.now() - timedelta(days=7)
     weekly_commands = CommandUsage.select().where(CommandUsage.executed_at >= last_7d).count()
 
     return {
@@ -991,14 +986,17 @@ async def get_api_commands_hourly(request: Request):
 def _compute_commands_hourly():
     from datetime import datetime, timedelta
 
-    last_24h = datetime.utcnow() - timedelta(hours=24)
+    # The current hour and the 23 before it. Starting on the hour keeps the tail end of
+    # this same hour yesterday from being counted into the current one
+    current_hour = datetime.now().replace(minute=0, second=0, microsecond=0)
+    window_start = current_hour - timedelta(hours=23)
 
     hourly_counts = (
         CommandUsage.select(
             fn.to_char(CommandUsage.executed_at, "HH24").alias("hour"),
             fn.COUNT(CommandUsage.id).alias("count"),
         )
-        .where(CommandUsage.executed_at >= last_24h)
+        .where(CommandUsage.executed_at >= window_start)
         .group_by(SQL("hour"))
         .order_by(SQL("hour"))
     )
@@ -1007,7 +1005,7 @@ def _compute_commands_hourly():
 
     hourly_data = []
     for i in range(24):
-        hour_start = datetime.utcnow() - timedelta(hours=i + 1)
+        hour_start = current_hour - timedelta(hours=i)
         hour_str = hour_start.strftime("%H")
         hourly_data.insert(
             0, {"hour": hour_start.strftime("%H:00"), "count": count_map.get(hour_str, 0)}

@@ -6,7 +6,7 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
-from src.db import bakchod_dao
+from src.db import bakchod_dao, db
 from src.domain import config, dc, util
 
 app_config = config.get_config()
@@ -24,7 +24,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # Extract query...
         query = update.message.text
-        query = query.split(" ")
+        query = query.split()
 
         if len(query) < 2:
             await update.message.reply_text(
@@ -38,6 +38,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # Extract Receiver
         receiver = None
+        receiver_username = None
 
         if update.message.reply_to_message:
             # Request is a reply to message... Extract receiver from ID
@@ -49,13 +50,17 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             donation = query[1:]
 
         else:
-            # Request includes the username as a mention
-            if update.message.entities:
-                for entity in update.message.entities:
-                    if entity.type == "text_mention" and entity.user is not None:
-                        receiver = bakchod_dao.get_or_create_bakchod_from_tg_user(
-                            update.entity.user.id
-                        )
+            # Donation can be the rest of the message
+            donation = query[2:]
+
+            # Request mentions a user without a username, by their display name
+            for entity in update.message.entities or []:
+                if entity.type == "text_mention" and entity.user is not None:
+                    receiver = bakchod_dao.get_or_create_bakchod_from_tg_user(entity.user)
+                    # Display names can have spaces, so take what comes after the mention
+                    mention = update.message.parse_entity(entity)
+                    donation = update.message.text.split(mention, 1)[-1].split()
+                    break
 
             # Last attempt... try to lookup username in DB
             if receiver is None:
@@ -66,9 +71,6 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     receiver_username = receiver_username[1:]
 
                 receiver = bakchod_dao.get_bakchod_by_username(receiver_username)
-
-            # Donation can be the rest of the message
-            donation = query[2:]
 
         # Handle if receiver could be extracted
         if receiver is None:
@@ -119,12 +121,13 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # Commit Daan transaction to DB
         sender_rokda_pre_tx = sender.rokda
-        sender.rokda = sender.rokda - daan
-        sender.save()
-
         receiver_rokda_pre_tx = receiver.rokda
+        sender.rokda = sender.rokda - daan
         receiver.rokda = receiver.rokda + daan
-        receiver.save()
+        # Both or neither - otherwise a failure in between destroys the ₹okda
+        with db.atomic():
+            sender.save()
+            receiver.save()
 
         logger.info(
             "[daan] commit daan tx - sender_rokda_pre_tx={} sender.rokda={} receiver_rokda_pre_tx={} receiver.rokda={}",

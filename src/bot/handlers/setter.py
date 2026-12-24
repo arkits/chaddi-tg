@@ -5,6 +5,7 @@ from loguru import logger
 from telegram import Update, User
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
+from telegram.helpers import escape_markdown
 
 from src.db import Bakchod, group_dao
 from src.domain import dc, util
@@ -14,7 +15,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     dc.log_command_usage("set", update)
 
     message = update.message.text
-    message = message.split(" ")
+    message = message.split()
 
     if update.message.reply_to_message:
         for_bakchod = update.message.reply_to_message.from_user
@@ -45,6 +46,8 @@ def parse_request(
         except IndexError:
             response = "Please include rokda to set - `/set rokda 1337`"
             return response
+        except ValueError:
+            return "Kitna ₹okda be??? Try `/set rokda 1337`"
 
         if not math.isfinite(rokda_to_set):
             response = set_bakchod_rokda(0, og_bakchod)
@@ -191,6 +194,7 @@ def set_bakchod_rokda(rokda_to_set: float, bakchod_user: User):
     b.rokda = rokda_to_set
     b.save()
 
-    reponse = f"✅ Set {util.extract_pretty_name_from_bakchod(b)}'s ₹okda to {b.rokda}!"
+    # The reply is sent as Markdown, where a name like @foo_bar opens an entity
+    pretty_name = escape_markdown(util.extract_pretty_name_from_bakchod(b), version=1)
 
-    return reponse
+    return f"✅ Set {pretty_name}'s ₹okda to {b.rokda}!"

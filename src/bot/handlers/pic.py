@@ -65,7 +65,9 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ddgs = DDGS()
             # Search for images
             try:
-                results = list(ddgs.images(query=search_query, max_results=5, safesearch="on"))
+                results = await asyncio.to_thread(
+                    lambda: list(ddgs.images(query=search_query, max_results=5, safesearch="on"))
+                )
             except DDGSException as e:
                 # ddgs raises a bare DDGSException when the search comes back empty;
                 # rate limits and timeouts are subclasses and still count as errors
@@ -87,7 +89,9 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         continue
 
                     # Download image
-                    response = requests.get(image_url, timeout=10, allow_redirects=True)
+                    response = await asyncio.to_thread(
+                        requests.get, image_url, timeout=10, allow_redirects=True
+                    )
                     response.raise_for_status()
 
                     # Determine file extension from content type or URL

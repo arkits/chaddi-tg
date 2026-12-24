@@ -105,14 +105,21 @@ def get_group_by_id(group_id: str) -> Group:
 
 
 def get_all_groupmembers_by_group_id(group_id: str):
-    groupmembers = GroupMember.select().where(GroupMember.group_id == group_id).limit(100).execute()
+    groupmembers = (
+        GroupMember.select(GroupMember, Bakchod)
+        .join(Bakchod)
+        .where(GroupMember.group_id == group_id)
+        .limit(100)
+        .execute()
+    )
 
     return groupmembers
 
 
 def get_all_messages_by_group_id(group_id: str, page_number: int, items_per_page: int):
     messages = (
-        Message.select()
+        Message.select(Message, Bakchod)
+        .join(Bakchod)
         .order_by(Message.time_sent.desc())
         .where(Message.to_id == group_id)
         .paginate(page_number, items_per_page)

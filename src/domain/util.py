@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import re
 import uuid
 from datetime import datetime
 
@@ -16,7 +17,22 @@ from . import config
 
 app_config = config.get_config()
 
-ADMIN_IDS = app_config.get("TELEGRAM", "TG_ADMIN_USERS")
+
+def parse_admin_ids(raw: str) -> set[str]:
+    """The user ids in TG_ADMIN_USERS, eg. `["123", "456"]` or `123,456`.
+
+    Has to be a collection of whole ids: checking against the raw string makes anyone
+    whose id happens to be a substring of an admin's id an admin too.
+    """
+    return set(re.findall(r"\d+", str(raw or "")))
+
+
+def normalize_username(username: str | None) -> str:
+    """Bare lowercase username, for comparing. Config values are sometimes quoted."""
+    return (username or "").strip().strip("\"'").lstrip("@").lower()
+
+
+ADMIN_IDS = parse_admin_ids(app_config.get("TELEGRAM", "TG_ADMIN_USERS"))
 
 # Load Spacy English Language Pack
 nlp = en_core_web_sm.load()
@@ -205,14 +221,19 @@ def pretty_time_delta(seconds):
         return f"{seconds}s"
 
 
-def get_random_bakchod_from_group(group_id: str, bakchod_id_to_avoid: str) -> Bakchod:
-    groupmembers = GroupMember.select().where(GroupMember.group_id == group_id).execute()
+def get_random_bakchod_from_group(group_id: str, bakchod_id_to_avoid: str) -> Bakchod | None:
+    """A random member of the group other than bakchod_id_to_avoid, if there is one."""
+    groupmembers = [
+        gm
+        for gm in GroupMember.select().where(GroupMember.group_id == group_id).execute()
+        if str(gm.bakchod_id) != str(bakchod_id_to_avoid)
+    ]
+
+    if not groupmembers:
+        logger.warning("No other group members found for group_id={}", group_id)
+        return None
 
     random_groupmember = choose_random_element_from_list(groupmembers)
-
-    if random_groupmember is None:
-        logger.warning("No group members found for group_id={}", group_id)
-        return None
 
     random_bakchod = Bakchod.get_by_id(random_groupmember.bakchod_id)
     logger.info("random_bakchod={}", random_bakchod.username)

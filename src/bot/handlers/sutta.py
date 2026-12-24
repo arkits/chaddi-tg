@@ -21,14 +21,15 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE, log_to_dc=T
             logger.error("[sutta] initiator_user was None!")
             return
 
+        # Also saves first-time users, who the paywall can't look up otherwise
+        if log_to_dc:
+            dc.log_command_usage("sutta", update)
+
         if not util.paywall_user(initiator_user.id, COMMAND_COST):
             await update.message.reply_text(
                 f"Sorry! You don't have enough ₹okda! Each /sutta costs {COMMAND_COST} ₹okda."
             )
             return
-
-        if log_to_dc:
-            dc.log_command_usage("sutta", update)
 
         await start_sutta(update, context)
 

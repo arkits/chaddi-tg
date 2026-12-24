@@ -32,12 +32,27 @@ v = version.get_version()
 
 fastapi_app = FastAPI(title="chaddi-tg", version=v["git_commit_id"], openapi_tags=tags_metadata)
 
-fastapi_app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+def get_cors_origins() -> list[str]:
+    """Other origins allowed to call the API, from SERVER.CORS_ORIGINS (comma-separated).
+
+    None by default. The API has no login, so allowing "*" would let any website open in
+    a browser that can reach this server read the chats and post as the bot. The web UI
+    doesn't need it: it's served from here, and Vite proxies /api in development.
+    """
+    raw = app_config.get("SERVER", "CORS_ORIGINS", fallback="")
+    return [origin.strip().rstrip("/") for origin in str(raw).split(",") if origin.strip()]
+
+
+cors_origins = get_cors_origins()
+
+if cors_origins:
+    fastapi_app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 fastapi_app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -51,7 +66,8 @@ fastapi_app.add_route("/metrics", handle_metrics)
 
 sio = socketio.AsyncServer(
     async_mode="asgi",
-    cors_allowed_origins="*",
+    # None still accepts the server's own origin; setting a list replaces that default
+    cors_allowed_origins=cors_origins or None,
 )
 
 fastapi_app.sio = sio

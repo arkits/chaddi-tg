@@ -16,8 +16,7 @@ from . import ai, ai_history, antiwordle, bestie, hi, instagram, musiclinks, x_l
 
 app_config = config.get_config()
 
-# Config values are sometimes quoted - normalize to a bare lowercase username
-BOT_USERNAME = app_config.get("TELEGRAM", "BOT_USERNAME").strip().strip("\"'").lstrip("@").lower()
+BOT_USERNAME = util.normalize_username(app_config.get("TELEGRAM", "BOT_USERNAME"))
 
 
 async def all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -47,11 +46,21 @@ async def all(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     await antiwordle.handle(update, context)
 
-    await musiclinks.handle(update, context)
+    # Updates are processed one at a time, and these can spend minutes on downloads
+    if "http" in (update.message.text or "").lower():
+        context.application.create_task(unfurl_links(update, context), update=update)
 
-    await x_links.handle(update, context)
 
-    await instagram.handle(update, context)
+async def unfurl_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Reply to music, x.com and Instagram links with something more useful."""
+    for module in (musiclinks, x_links, instagram):
+        try:
+            await module.handle(update, context)
+        except Exception as e:
+            if is_cant_send_error(e):
+                logger.warning("[unfurl_links] bot can't post in chat - e={}", e)
+            else:
+                logger.error("Caught Exception in unfurl_links - e={}", e)
 
 
 async def handle_bakchod_metadata_effects(

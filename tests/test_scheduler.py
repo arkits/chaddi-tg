@@ -63,11 +63,11 @@ class TestScheduler:
         assert not job1.delete_instance.called
 
     @patch("src.domain.scheduler.ScheduledJob")
-    def test_reschedule_saved_jobs_skips_past_jobs(self, mock_scheduled_job_class, mock_job_queue):
-        """Test that past jobs are skipped and deleted."""
+    def test_reschedule_saved_jobs_drops_stale_jobs(self, mock_scheduled_job_class, mock_job_queue):
+        """Test that long overdue jobs are dropped and deleted."""
         job1 = MagicMock()
         job1.job_context = {
-            "reminder_time": int(time.time()) - 3600,
+            "reminder_time": int(time.time()) - 2 * 24 * 3600,
             "chat_id": "test_chat",
             "from_bakchod_id": "user123",
             "job_id": "job123",
@@ -92,7 +92,7 @@ class TestScheduler:
 
         job_past = MagicMock()
         job_past.job_context = {
-            "reminder_time": int(time.time()) - 3600,
+            "reminder_time": int(time.time()) - 2 * 24 * 3600,
             "chat_id": "chat_past",
             "from_bakchod_id": "user_past",
             "job_id": "job_past",
@@ -104,6 +104,48 @@ class TestScheduler:
 
         assert mock_job_queue.run_once.call_count == 1
         assert job_past.delete_instance.called
+
+    @patch("src.domain.scheduler.ScheduledJob")
+    def test_reschedule_saved_jobs_sends_recently_missed_jobs(
+        self, mock_scheduled_job_class, mock_job_queue
+    ):
+        """Reminders that came due during a restart are sent late rather than lost."""
+        job = MagicMock()
+        job.job_context = {
+            "reminder_time": int(time.time()) - 60,
+            "chat_id": "chat",
+            "from_bakchod_id": "user",
+            "job_id": 1,
+        }
+        malformed = MagicMock(job_context={})
+        mock_scheduled_job_class.select.return_value = [malformed, job]
+
+        scheduler.reschedule_saved_jobs(mock_job_queue)
+
+        mock_job_queue.run_once.assert_called_once()
+        assert mock_job_queue.run_once.call_args.args[1] > 0
+        job.delete_instance.assert_not_called()
+
+    @patch("src.domain.scheduler.Quote")
+    @patch("src.domain.scheduler.Group")
+    @pytest.mark.anyio
+    async def test_daily_post_survives_quote_without_text_and_rejected_message(
+        self, mock_group_class, mock_quote_class
+    ):
+        """One group's odd quote mustn't cost the others their post, or disable the group."""
+        groups = [MagicMock(metadata={"good_morning_enabled": True}) for _ in range(2)]
+        mock_group_class.select.return_value = groups
+        quote = MagicMock(text=None, created=datetime.datetime.now())
+        quote.author_bakchod.username = "a"
+        random_quote = mock_quote_class.select.return_value.where.return_value.order_by
+        random_quote.return_value.limit.return_value.first.return_value = quote
+        context = MagicMock()
+        context.bot.send_message = AsyncMock(side_effect=BadRequest("Message is too long"))
+
+        await scheduler.daily_post_callback(context)
+
+        assert context.bot.send_message.await_count == 2
+        assert all(g.metadata["good_morning_enabled"] for g in groups)
 
     @patch("src.domain.scheduler.ScheduledJob")
     def test_reschedule_saved_jobs_empty(self, mock_scheduled_job_class, mock_job_queue):

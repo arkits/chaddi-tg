@@ -1,3 +1,4 @@
+import html
 import traceback
 
 from googletrans import Translator
@@ -9,6 +10,9 @@ from telegram.ext import ContextTypes
 from src.domain import dc
 
 translator = Translator()
+
+# Leaves room for the footer in Telegram's 4096 character limit
+MAX_TRANSLATION_LENGTH = 4000
 
 
 async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -28,7 +32,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Extract target language from command params
         target_language = None
 
-        params = update.message.text.split(" ")
+        params = update.message.text.split()
         if len(params) > 1:
             target_language = params[1]
 
@@ -63,15 +67,14 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             translated = await translator.translate(text=text_to_translate, dest=target_language)
             logger.info("[translate] translated={}", translated)
 
+            # HTML, as escaping is reliable - a stray _ or * in the text would break Markdown
             reply_text = f"""
-{translated.text}
+{html.escape(str(translated.text)[:MAX_TRANSLATION_LENGTH])}
 
-```
-i Translated from {translated.src.upper()} to {translated.dest.upper()}
-```
+<pre>i Translated from {translated.src.upper()} to {translated.dest.upper()}</pre>
 """
 
-            await update.message.reply_text(reply_text, parse_mode=ParseMode.MARKDOWN)
+            await update.message.reply_text(reply_text, parse_mode=ParseMode.HTML)
 
         except Exception as e:
             logger.error(
@@ -82,7 +85,6 @@ i Translated from {translated.src.upper()} to {translated.dest.upper()}
 
             await update.message.reply_text(
                 f"Failed to translate :( googletrans error={e}",
-                parse_mode=ParseMode.MARKDOWN,
             )
 
     except Exception as e:

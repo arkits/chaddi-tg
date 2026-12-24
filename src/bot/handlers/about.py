@@ -1,3 +1,5 @@
+import html
+
 from loguru import logger
 from telegram import Update
 from telegram.constants import ParseMode
@@ -28,7 +30,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             b = bakchod_dao.get_bakchod_by_username(username)
             if b is None:
                 await update.message.reply_text(
-                    f"Kaun hai bee '{username}'??? Try <code>/about @username</code>",
+                    f"Kaun hai bee '{html.escape(username)}'??? Try <code>/about @username</code>",
                     parse_mode=ParseMode.HTML,
                 )
                 return
@@ -40,7 +42,9 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def generate_about_response(bakchod: Bakchod):
-    about_response = "<b>About " + util.extract_pretty_name_from_bakchod(bakchod) + ":</b> \n"
+    about_response = (
+        "<b>About " + html.escape(util.extract_pretty_name_from_bakchod(bakchod)) + ":</b> \n"
+    )
     about_response = about_response + f"~ ID: <code>{bakchod.tg_id}</code> \n"
     about_response = (
         about_response + f"~ ₹okda: <code>{util.pretty_print_rokda(bakchod.rokda)}</code> \n"

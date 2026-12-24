@@ -1,7 +1,9 @@
+import asyncio
 import json
 import re
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 import instaloader
@@ -10,20 +12,38 @@ from loguru import logger
 from telegram import Update
 from telegram.ext import ContextTypes
 
-INSTAGRAM_URL_REGEX = r"https?://(?:www\.)?instagram\.com/(?:reel|p)/([a-zA-Z0-9_-]+)/?"
+INSTAGRAM_URL_REGEX = (
+    r"https?://(?:www\.)?instagram\.com/(?:[\w.]+/)?(?:reels?|p|tv)/([a-zA-Z0-9_-]+)/?"
+)
+
+MAX_CAPTION_LENGTH = 500
+
+
+def is_video_url(url: str) -> bool:
+    """Whether a media URL is a video. CDN URLs have a long query string after the .mp4."""
+    return urlparse(url).path.lower().endswith(".mp4")
+
+
+def unescape_json_string(value: str) -> str:
+    """Decode a string lifted out of JSON in a page, eg. `\\/` and `\\u0026`."""
+    try:
+        return json.loads(f'"{value}"')
+    except json.JSONDecodeError:
+        return value.replace("\\/", "/")
 
 
 async def download_media_via_instaloader(shortcode: str) -> tuple[str | None, str | None]:
+    # instaloader is synchronous, and sleeps when rate limited
+    return await asyncio.to_thread(_extract_via_instaloader, shortcode)
+
+
+def _extract_via_instaloader(shortcode: str) -> tuple[str | None, str | None]:
     try:
         loader = instaloader.Instaloader()
         post = Post.from_shortcode(loader.context, shortcode)
 
-        caption = post.caption
-        if caption:
-            caption = caption[:500]
-
         media_url = post.video_url if post.is_video else post.url
-        return media_url, caption
+        return media_url, post.caption
     except Exception as e:
         # Instagram's anonymous GraphQL access is rate-limited almost
         # unconditionally in production, so this fails routinely and is
@@ -73,11 +93,11 @@ async def download_media_via_api(shortcode: str) -> tuple[str | None, str | None
 
             video_match = re.search(r'"video_url":"([^"]+)"', html)
             if video_match:
-                return video_match.group(1).replace("\\/", "/"), None
+                return unescape_json_string(video_match.group(1)), None
 
             image_match = re.search(r'"display_url":"([^"]+)"', html)
             if image_match:
-                return image_match.group(1).replace("\\/", "/"), None
+                return unescape_json_string(image_match.group(1)), None
 
             return None, None
 
@@ -113,19 +133,23 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.warning("[instagram] could not extract media URL")
         return
 
+    is_video = is_video_url(media_url)
+    # Telegram rejects captions over 1024 characters
+    caption = caption[:MAX_CAPTION_LENGTH] if caption else None
+
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(media_url, follow_redirects=True, timeout=60.0)
             response.raise_for_status()
 
-            suffix = ".mp4" if media_url.endswith(".mp4") else ".jpg"
+            suffix = ".mp4" if is_video else ".jpg"
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as f:
                 f.write(response.content)
                 temp_path = f.name
 
         try:
             with open(temp_path, "rb") as f:
-                if media_url.endswith(".mp4"):
+                if is_video:
                     await update.message.reply_video(video=f, caption=caption)
                 else:
                     await update.message.reply_photo(photo=f, caption=caption)

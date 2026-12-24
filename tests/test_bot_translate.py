@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from telegram import Chat, Message, User
@@ -125,3 +125,17 @@ class TestTranslate:
 
         mock_dc.log_command_usage.assert_called_once_with("translate", mock_update)
         mock_update.message.reply_text.assert_called_once()
+
+    @patch("src.bot.handlers.translate.translator")
+    @patch("src.bot.handlers.translate.dc")
+    @pytest.mark.anyio
+    async def test_handle_escapes_translation(self, mock_dc, mock_translator, mock_update):
+        mock_translator.translate = AsyncMock(
+            return_value=MagicMock(text="a_b <3 & *c", src="hi", dest="en")
+        )
+
+        await translate.handle(mock_update, MagicMock())
+
+        args, kwargs = mock_update.message.reply_text.call_args
+        assert "a_b &lt;3 &amp; *c" in args[0]
+        assert kwargs["parse_mode"] == "HTML"

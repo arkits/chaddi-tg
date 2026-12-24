@@ -1,3 +1,4 @@
+import asyncio
 import random
 import traceback
 
@@ -82,7 +83,9 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "units": "metric",  # Use metric units (Celsius, m/s)
             }
 
-            response = requests.get(WEATHER_API_URL, params=params, timeout=10)
+            response = await asyncio.to_thread(
+                requests.get, WEATHER_API_URL, params=params, timeout=10
+            )
             response.raise_for_status()
 
             weather_data = response.json()
@@ -105,7 +108,9 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "lon": lon,
                     "appid": WEATHER_API_KEY,
                 }
-                aqi_response = requests.get(aqi_url, params=aqi_params, timeout=10)
+                aqi_response = await asyncio.to_thread(
+                    requests.get, aqi_url, params=aqi_params, timeout=10
+                )
                 if aqi_response.status_code == 200:
                     aqi_data = aqi_response.json()
                     aqi = aqi_data["list"][0]["main"]["aqi"]

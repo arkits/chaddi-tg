@@ -3,10 +3,12 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from starlette.testclient import TestClient
 
 import src.bot  # noqa: F401 - import before src.server to avoid a circular import
 import src.db as db_module
 from src.db import Bakchod, Group, GroupMember
+from src.server import fastapi_app
 from src.server.routes import api_routes
 from src.server.routes.api_routes import PatchMetadataParams, apply_metadata_patch
 
@@ -43,13 +45,13 @@ def test_jsonb_fields_get_a_fresh_dict_and_no_gin_index():
 
 
 def test_apply_metadata_patch_sets_and_unsets_keys_without_touching_others():
-    original = {"dalle": False, "sutta_ittr": 3, "user_message": "stray"}
-    patch_params = PatchMetadataParams(set={"dalle": True}, unset=["user_message"])
+    original = {"some_flag": False, "sutta_ittr": 3, "user_message": "stray"}
+    patch_params = PatchMetadataParams(set={"some_flag": True}, unset=["user_message"])
 
     result = apply_metadata_patch(original, patch_params)
 
-    assert result == {"dalle": True, "sutta_ittr": 3}
-    assert original == {"dalle": False, "sutta_ittr": 3, "user_message": "stray"}
+    assert result == {"some_flag": True, "sutta_ittr": 3}
+    assert original == {"some_flag": False, "sutta_ittr": 3, "user_message": "stray"}
 
 
 def test_apply_metadata_patch_handles_missing_metadata():
@@ -141,11 +143,11 @@ async def test_patch_bakchod_metadata_rereads_and_saves():
         response = await api_routes.post_api_patch_bakchod_metadata(
             MagicMock(),
             "111",
-            PatchMetadataParams(set={"dalle": True}, unset=["user_message"]),
+            PatchMetadataParams(set={"some_flag": True}, unset=["user_message"]),
         )
 
     assert response.status_code == 200
-    assert bakchod.metadata == {"last_time_gambled": "2026-11-30T10:00:00", "dalle": True}
+    assert bakchod.metadata == {"last_time_gambled": "2026-11-30T10:00:00", "some_flag": True}
     bakchod.save.assert_called_once()
 
 
@@ -195,3 +197,30 @@ async def test_dashboard_activity_only_counts_recent_messages(seeded_db):
     assert data["most_active_bakchod"]["message_count"] == 5
     assert data["most_active_group"] == {"name": "Chaddi HQ", "message_count": 2}
     assert data["latest_message_time"] is not None
+
+
+@pytest.mark.asyncio
+async def test_get_bakchod_details_404s_for_unknown_id():
+    response = await api_routes.get_api_bakchod_details(None, "nope")
+    assert response.status_code == 404
+
+
+def test_hourly_commands_end_with_the_current_hour():
+    with patch.object(api_routes, "CommandUsage") as mock_usage:
+        select = mock_usage.select.return_value.where.return_value.group_by.return_value
+        select.order_by.return_value = []
+        mock_usage.executed_at.__ge__ = MagicMock()
+        hours = [h["hour"] for h in api_routes._compute_commands_hourly()]
+
+    assert len(set(hours)) == 24
+    assert hours[-1] == datetime.datetime.now().strftime("%H:00")
+
+
+def test_api_does_not_allow_other_origins():
+    """The API has no login - any website could use it through a visitor's browser."""
+    client = TestClient(fastapi_app)
+    headers = {"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}
+
+    assert "access-control-allow-origin" not in client.get("/api/health", headers=headers).headers
+    preflight = client.options("/api/bot/send_msg", headers=headers)
+    assert "access-control-allow-origin" not in preflight.headers

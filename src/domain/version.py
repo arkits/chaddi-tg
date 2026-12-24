@@ -86,6 +86,6 @@ def get_version():
         "git_commit_id": GIT_COMMIT_ID,
         "git_commit_time": git_commit_time_str,
         "time_service_started": time_started_str,
-        "pretty_uptime": util.pretty_time_delta(uptime.seconds),
+        "pretty_uptime": util.pretty_time_delta(uptime.total_seconds()),
         "git_commit_message": GIT_COMMIT_MESSAGE,
     }

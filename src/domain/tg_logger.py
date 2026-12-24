@@ -2,6 +2,7 @@ import traceback
 
 from loguru import logger
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 
 from src import bot
 from src.domain import config
@@ -16,9 +17,17 @@ async def log(message: str):
         if bot_instance is None:
             raise Exception("Failed to get_bot_instance")
 
-        await bot_instance.send_message(
-            chat_id=LOGGING_CHAT_ID, text=message[:4096], parse_mode=ParseMode.MARKDOWN
-        )
+        text = message[:4096]
+        try:
+            await bot_instance.send_message(
+                chat_id=LOGGING_CHAT_ID, text=text, parse_mode=ParseMode.MARKDOWN
+            )
+        except BadRequest as e:
+            # Truncating can cut an entity in half, and tracebacks or commit messages can
+            # contain Markdown of their own - an unformatted alert beats a lost one
+            if "parse entities" not in str(e).lower():
+                raise
+            await bot_instance.send_message(chat_id=LOGGING_CHAT_ID, text=text)
 
     except Exception as e:
         logger.error(

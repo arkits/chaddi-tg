@@ -3,6 +3,7 @@ import json
 from peewee import *  # noqa: F403
 from playhouse.postgres_ext import *  # noqa: F403
 
+from src.db.connection import ReconnectingPostgresDatabase
 from src.domain import config
 
 app_config = config.get_config()
@@ -15,7 +16,7 @@ if app_config.get("DB", "VERBOSE_LOGGING") == "true":
     logger.setLevel(logging.DEBUG)
 
 # db = SqliteDatabase("chaddi.db")
-db = PostgresqlExtDatabase(
+db = ReconnectingPostgresDatabase(
     "chaddi_tg",
     user=str(app_config.get("DB", "USER")),
     password=str(app_config.get("DB", "PASSWORD")),

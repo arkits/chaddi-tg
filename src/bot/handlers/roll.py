@@ -1,4 +1,5 @@
 import datetime
+import html
 import math
 import random
 import traceback
@@ -20,6 +21,14 @@ ROLL_TYPES = [
 ]
 PRETTY_ROLL_MAPPING = {"mute_user": "mute", "auto_mom": "/mom", "kick_user": "kick"}
 KICK_BAN_DURATION = datetime.timedelta(seconds=60)
+# How long the victim is muted / mom'd for
+ROLL_EFFECT_DURATION = datetime.timedelta(hours=1)
+# The rules that leave something in the victim's metadata, and the key they leave it under
+ROLL_EFFECT_METADATA_KEYS = {"mute_user": "censored", "auto_mom": "auto_mom"}
+RESET_JOB_NAME = "reset_roll_effects"
+# After a restart, only undo effects that ran out at most this long ago. Anything older
+# has been undone already, and may have been set again by hand since
+MAX_RESET_LATENESS = datetime.timedelta(days=1)
 DEBUG = False
 
 app_config = config.get_config()
@@ -33,7 +42,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         command = _extract_command_from_update(update)
 
         if command == "start":
-            await handle_command_start(update)
+            await handle_command_start(update, context)
 
         elif command == "reset":
             await handle_command_reset(update, context)
@@ -83,7 +92,7 @@ async def handle_command_default(update: Update):
             return
 
 
-async def handle_command_start(update: Update):
+async def handle_command_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     create_new_roll = False
 
     group_id = _get_group_id_from_update(update)
@@ -105,6 +114,9 @@ async def handle_command_start(update: Update):
         create_new_roll = True
 
     if create_new_roll:
+        # Otherwise the previous roll's reset would undo this one's effects early
+        cancel_scheduled_resets(context.job_queue, group_id)
+
         roll = generate_new_roll(update, group_id)
         if roll is None:
             await update.message.reply_text(text="Couldn't start a new roll :(")
@@ -123,23 +135,69 @@ async def handle_command_start(update: Update):
 
 async def handle_command_reset(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if util.is_admin_tg_user(update.message.from_user):
-        # Remove scheduled reset job for this chat (use chat.id)
-        for job in context.job_queue.jobs():
-            try:
-                if job.name == "reset_roll_effects" and job.data == update.message.chat.id:
-                    logger.info("[roll] Removing pre-scheduled reset_roll_effects job...")
-                    job.schedule_removal()
-            except Exception:
-                # Skip malformed jobs
-                continue
-
-        # Schedule callback for resetting roll effects
-        context.job_queue.run_once(reset_roll_effects, 1, data=update.message.chat_id)
+        schedule_roll_reset(context.job_queue, update.message.chat_id, 1)
         return
 
     else:
         await update.message.reply_text("Chal kat re bsdk!")
         return
+
+
+def cancel_scheduled_resets(job_queue, group_id):
+    for job in job_queue.jobs():
+        if job.name == RESET_JOB_NAME and job.data == group_id:
+            logger.info("[roll] Removing pre-scheduled reset_roll_effects job...")
+            job.schedule_removal()
+
+
+def schedule_roll_reset(job_queue, group_id, delay_seconds: float):
+    """Undo the effects of the group's roll in delay_seconds, instead of any earlier plan to."""
+    cancel_scheduled_resets(job_queue, group_id)
+    job_queue.run_once(reset_roll_effects, delay_seconds, data=group_id, name=RESET_JOB_NAME)
+
+
+def reschedule_roll_resets(job_queue):
+    """Queue the pending resets again after a restart.
+
+    They only live in memory, so without this a restart leaves the victim muted for good.
+    """
+    now = datetime.datetime.now()
+    recent_rolls = Roll.select().where(
+        Roll.winrar.is_null(False),
+        Roll.rule.in_(list(ROLL_EFFECT_METADATA_KEYS)),
+        Roll.expiry > now - MAX_RESET_LATENESS,
+    )
+
+    for roll in recent_rolls:
+        try:
+            group_id = int(roll.group_id)
+            if not has_roll_effect(roll.victim, roll.rule, group_id):
+                continue
+
+            delay_seconds = max((roll.expiry - now).total_seconds(), 1)
+            schedule_roll_reset(job_queue, group_id, delay_seconds)
+            logger.info(
+                "[roll] Re-scheduled reset for group={} in {}s", group_id, int(delay_seconds)
+            )
+        except Exception as e:
+            logger.error("[roll] Failed to re-schedule reset for group={} e={}", roll.group_id, e)
+
+
+def has_roll_effect(victim: Bakchod | None, rule: str, group_id) -> bool:
+    key = ROLL_EFFECT_METADATA_KEYS.get(rule)
+    if victim is None or key is None:
+        return False
+    effect = util.get_metadata_value(victim.metadata, key) or {}
+    return group_id in (effect.get("group_ids") or [])
+
+
+def clear_roll_effect(victim: Bakchod | None, rule: str, group_id) -> None:
+    """Take the group off the victim's mute / mom list."""
+    if not has_roll_effect(victim, rule, group_id):
+        return
+    victim.metadata[ROLL_EFFECT_METADATA_KEYS[rule]]["group_ids"].remove(group_id)
+    victim.save()
+    logger.debug("[roll] cleared {} for victim={}", rule, victim)
 
 
 async def handle_dice_rolls(dice_value, update, context):
@@ -180,7 +238,7 @@ async def handle_dice_rolls(dice_value, update, context):
             five_min_ago = datetime.datetime.now() - datetime.timedelta(minutes=5)
 
             if not DEBUG:
-                if last_time_rolled > five_min_ago:
+                if last_time_rolled is not None and last_time_rolled > five_min_ago:
                     logger.info("[roll] rolled too soon... skipping")
                     await update.message.reply_text(
                         "You can only roll once every 5 mins... Ignoring this roll!"
@@ -208,7 +266,7 @@ async def handle_dice_rolls(dice_value, update, context):
             )
 
             current_roll.winrar = roller
-            current_roll.expiry = datetime.datetime.now() + datetime.timedelta(hours=1)
+            current_roll.expiry = datetime.datetime.now() + ROLL_EFFECT_DURATION
 
             # Update roll in DB
             current_roll.save()
@@ -220,7 +278,7 @@ async def handle_dice_rolls(dice_value, update, context):
 
             # Add roll effect to victims metadata
             victim = current_roll.victim
-            victim_metadata = victim.metadata
+            victim_metadata = victim.metadata or {}
 
             if current_roll.rule == "mute_user":
                 censored_modifier = util.get_metadata_value(victim_metadata, "censored") or {}
@@ -282,7 +340,9 @@ async def handle_dice_rolls(dice_value, update, context):
             await update.message.reply_text(text=response, parse_mode=ParseMode.HTML)
 
             # Schedule callback for resetting roll effects in 1 hour
-            context.job_queue.run_once(reset_roll_effects, 3600, data=update.message.chat_id)
+            schedule_roll_reset(
+                context.job_queue, update.message.chat_id, ROLL_EFFECT_DURATION.total_seconds()
+            )
 
     except Exception as e:
         logger.error(
@@ -351,6 +411,10 @@ def generate_new_roll(update, group_id):
             prize=prize,
         )
     else:
+        # The previous victim would otherwise stay muted, as resets only know the current roll
+        if r.winrar is not None:
+            clear_roll_effect(r.victim, r.rule, group_id)
+
         r.created = created
         r.updated = updated
         r.expiry = expiry
@@ -427,40 +491,44 @@ def _generate_pretty_roll_description(roll: Roll) -> str:
     pretty_roll = None
 
     try:
+        # The description is sent as HTML, and names can contain anything
+        victim_name = html.escape(util.extract_pretty_name_from_bakchod(roll.victim))
+
         if roll.winrar is None:
             # Ongoing roll
 
             pretty_roll = f"""
-Roll a {roll.goal} to {_pretty_roll_rule(roll.rule)} {util.extract_pretty_name_from_bakchod(roll.victim)}!
+Roll a {roll.goal} to {_pretty_roll_rule(roll.rule)} {victim_name}!
 
 <b>Rules:</b>
 - Roll a <b>{roll.goal}</b> by posting a 🎲  <pre>:dice:</pre>
 - Only one roll per 5 mins
 
 <b>Prizes:</b>
-- {util.extract_pretty_name_from_bakchod(roll.victim)} gets {_pretty_roll_rule(roll.rule)}'d
+- {victim_name} gets {_pretty_roll_rule(roll.rule)}'d
 - 💵 YOU WIN {roll.prize} {util.ROKDA_STRING} 🎉
 """
 
         else:
             # Finished roll
 
+            winrar_name = html.escape(util.extract_pretty_name_from_bakchod(roll.winrar))
             now = datetime.datetime.now()
             td = roll.expiry - now
 
             if roll.rule == "kick_user":
                 pretty_roll = f"""
-{util.extract_pretty_name_from_bakchod(roll.winrar)} won the current roll by rolling a {roll.goal}!
+{winrar_name} won the current roll by rolling a {roll.goal}!
 
-- 👋 {util.extract_pretty_name_from_bakchod(roll.victim)} has been kicked from this group!
-- 💵 {util.extract_pretty_name_from_bakchod(roll.winrar)} received {roll.prize}{util.ROKDA_STRING}!
+- 👋 {victim_name} has been kicked from this group!
+- 💵 {winrar_name} received {roll.prize}{util.ROKDA_STRING}!
 """
             else:
                 pretty_roll = f"""
-{util.extract_pretty_name_from_bakchod(roll.winrar)} won the current roll by rolling a {roll.goal}!
+{winrar_name} won the current roll by rolling a {roll.goal}!
 
-- 🤪 {util.extract_pretty_name_from_bakchod(roll.victim)} is now {_pretty_roll_rule(roll.rule)} for {util.pretty_time_delta(td.total_seconds())}!
-- 💵 {util.extract_pretty_name_from_bakchod(roll.winrar)} received {roll.prize}{util.ROKDA_STRING}!
+- 🤪 {victim_name} is now {_pretty_roll_rule(roll.rule)} for {util.pretty_time_delta(td.total_seconds())}!
+- 💵 {winrar_name} received {roll.prize}{util.ROKDA_STRING}!
 """
 
     except Exception as e:
@@ -485,6 +553,10 @@ async def reset_roll_effects(context: ContextTypes.DEFAULT_TYPE):
 
     roll = roll_dao.get_roll_by_group_id(group_id)
 
+    if roll is None or roll.victim is None:
+        logger.warning("[roll] No roll to reset in group={}", group_id)
+        return
+
     victim = roll.victim
 
     logger.info(
@@ -493,23 +565,7 @@ async def reset_roll_effects(context: ContextTypes.DEFAULT_TYPE):
         group_id,
     )
 
-    if roll.rule == "mute_user":
-        censored_metadata = util.get_metadata_value(victim.metadata, "censored")
-        if censored_metadata and group_id in censored_metadata.get("group_ids", []):
-            censored_metadata["group_ids"].remove(group_id)
-            victim.metadata["censored"] = censored_metadata
-
-            logger.debug("[roll] updated censored_metadata for victim={}", victim)
-
-    elif roll.rule == "auto_mom":
-        auto_mom_metadata = util.get_metadata_value(victim.metadata, "auto_mom")
-        if auto_mom_metadata and group_id in auto_mom_metadata.get("group_ids", []):
-            auto_mom_metadata["group_ids"].remove(group_id)
-            victim.metadata["auto_mom"] = auto_mom_metadata
-
-            logger.debug("[roll] updated auto_mom_metadata for victim={}", victim)
-
-    victim.save()
+    clear_roll_effect(victim, roll.rule, group_id)
 
     response = (
         f"Roll Modifiers for {util.extract_pretty_name_from_bakchod(victim)} are now removed!"
@@ -533,7 +589,7 @@ def _get_random_bakchod_from_group(group_id: str) -> Bakchod:
         bakchods.append(groupmember.bakchod)
 
     # sort the bakchods by lastseen
-    bakchods.sort(key=lambda r: r.lastseen, reverse=True)
+    bakchods.sort(key=lambda r: r.lastseen or datetime.datetime.min, reverse=True)
 
     # only care about the x% of the lastseen
     if not bakchods:

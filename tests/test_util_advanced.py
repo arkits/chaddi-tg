@@ -1,4 +1,5 @@
 import contextlib
+import datetime
 import os
 from unittest.mock import MagicMock, patch
 
@@ -6,6 +7,7 @@ import pytest
 from peewee import DoesNotExist
 
 from src.db import Bakchod
+from src.domain import util, version
 from src.domain.util import (
     acquire_external_resource,
     delete_file,
@@ -225,3 +227,42 @@ class TestUtilAdvanced:
         result = get_random_bakchod_from_group("empty_group", "")
 
         assert result is None
+
+
+def test_admin_ids_match_whole_ids_only():
+    """`in` on the raw config string made anyone with a substring of an admin's id an admin."""
+    for raw in ('["123456", "789012"]', "123456,789012"):
+        with patch("src.domain.util.ADMIN_IDS", util.parse_admin_ids(raw)):
+            assert is_admin_tg_user(MagicMock(id=123456))
+            assert is_admin_tg_user(MagicMock(id=789012))
+            assert not is_admin_tg_user(MagicMock(id=1234))
+            assert not is_admin_tg_user(MagicMock(id=6))
+
+
+def test_admin_ids_from_config_are_parsed():
+    assert {"123456", "789012"} == util.ADMIN_IDS
+
+
+def test_normalize_username():
+    assert util.normalize_username('"@ChaddiBot"') == "chaddibot"
+    assert util.normalize_username(None) == ""
+
+
+@patch("src.domain.util.Bakchod")
+@patch("src.domain.util.GroupMember")
+def test_get_random_bakchod_from_group_avoids_the_given_bakchod(mock_groupmember, mock_bakchod):
+    execute = mock_groupmember.select.return_value.where.return_value.execute
+    execute.return_value = [MagicMock(bakchod_id="1"), MagicMock(bakchod_id="2")]
+
+    for _ in range(20):
+        get_random_bakchod_from_group("g", "1")
+    assert {c.args[0] for c in mock_bakchod.get_by_id.call_args_list} == {"2"}
+
+    execute.return_value = [MagicMock(bakchod_id="1")]
+    assert get_random_bakchod_from_group("g", 1) is None
+
+
+def test_uptime_counts_whole_days():
+    started = version.TIME_SERVICE_STARTED - datetime.timedelta(days=3)
+    with patch.object(version, "TIME_SERVICE_STARTED", started):
+        assert version.get_version()["pretty_uptime"].startswith("3d ")

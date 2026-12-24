@@ -16,7 +16,7 @@ from src.domain import config, dc, util
 app_config = config.get_config()
 
 MESSAGE_TRY_ADDING = (
-    "Try adding a new Quotes by replying to any message with <code>/quotes add</code>"
+    "Try adding a new Quotes by replying to any text message with <code>/quotes add</code>"
 )
 
 MESSAGE_ADDED_QUOTE = "✏️ Rote memorization successful! You can retrive this Quote by posting <code>/quotes get {}</code>"
@@ -37,6 +37,8 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 q = quote_dao.add_quote_from_update(update)
                 response = MESSAGE_ADDED_QUOTE.format(q.quote_id)
                 await update.message.reply_text(text=response, parse_mode=ParseMode.HTML)
+            else:
+                await update.message.reply_text(text=MESSAGE_TRY_ADDING, parse_mode=ParseMode.HTML)
 
         elif command == "remove":
             if not await handler_utils.check_admin_and_reply(update):
@@ -55,7 +57,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             response = Quote.delete_by_id(id_to_remove)
 
             if response == 1:
-                response = f"Removed Quote - ID=<code>{id_to_remove}</code>"
+                response = f"Removed Quote - ID=<code>{html.escape(id_to_remove)}</code>"
             else:
                 response = "Arrey isko hatao re..."
 
@@ -94,7 +96,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     )
                     return
 
-                response = f"Couldn't find quote with ID <code>{quote_id}</code>... but here's a random one -"
+                response = f"Couldn't find quote with ID <code>{html.escape(quote_id)}</code>... but here's a random one -"
 
             pretty_quote = generate_pretty_quote(quote)
             response = response + pretty_quote
@@ -126,11 +128,13 @@ def generate_pretty_quote(quote: Quote):
     if quote is None:
         return ""
 
+    author_name = util.extract_pretty_name_from_bakchod(quote.author_bakchod) or "Unknown"
+
     pretty_quote = f"""
 <pre>
-{html.escape(quote.text)}
+{html.escape(quote.text or "")}
 </pre>
-<b>~ by श्री {util.extract_pretty_name_from_bakchod(quote.author_bakchod)}</b>
+<b>~ by श्री {html.escape(author_name)}</b>
 <b>~ on {quote.created}</b>
 <b>~ ID:</b> <code>{quote.quote_id}</code>
         """

@@ -6,6 +6,7 @@ from telegram import Chat, Message, Update, User
 from telegram.ext import ContextTypes
 
 from src.bot.handlers import mom_spacy
+from src.domain import util
 
 nltk.download("punkt_tab", quiet=True)
 
@@ -106,10 +107,11 @@ async def test_handle_recipient_is_bot(mock_update, mock_context):
         patch("src.bot.handlers.mom_spacy.mom_response_blacklist", ["testbot"]),
     ):
         mock_util.paywall_user.return_value = True
+        mock_util.normalize_username = util.normalize_username
 
         reply_user = MagicMock(spec=User)
         reply_user.id = 789012
-        reply_user.username = "testbot"
+        reply_user.username = "TestBot"
 
         reply_message = MagicMock(spec=Message)
         reply_message.from_user = reply_user
@@ -119,6 +121,8 @@ async def test_handle_recipient_is_bot(mock_update, mock_context):
         await mom_spacy.handle(mock_update, mock_context)
 
         mock_update.message.reply_sticker.assert_called_once()
+        # Nobody pays for a joke that isn't made
+        mock_util.paywall_user.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -130,6 +134,8 @@ async def test_handle_recipient_in_blacklist(mock_update, mock_context):
         patch("src.bot.handlers.mom_spacy.mom_response_blacklist", ["protected_user"]),
     ):
         mock_util.paywall_user.return_value = True
+        mock_util.normalize_username = util.normalize_username
+        mock_util.extract_pretty_name_from_tg_user.return_value = "@protected_user"
 
         reply_user = MagicMock(spec=User)
         reply_user.id = 789012

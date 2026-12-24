@@ -65,7 +65,7 @@ class TestGroupDao:
         mock_member2 = MagicMock()
         mock_members = [mock_member1, mock_member2]
 
-        mock_groupmember.select.return_value.where.return_value.limit.return_value.execute.return_value = mock_members
+        mock_groupmember.select.return_value.join.return_value.where.return_value.limit.return_value.execute.return_value = mock_members
 
         result = group_dao.get_all_groupmembers_by_group_id("test_group_id")
 
@@ -79,7 +79,7 @@ class TestGroupDao:
         mock_msg2 = MagicMock()
         mock_messages = [mock_msg1, mock_msg2]
 
-        mock_message.select.return_value.order_by.return_value.where.return_value.paginate.return_value.execute.return_value = mock_messages
+        mock_message.select.return_value.join.return_value.order_by.return_value.where.return_value.paginate.return_value.execute.return_value = mock_messages
 
         result = group_dao.get_all_messages_by_group_id("test_group_id", 1, 10)
 

@@ -8,8 +8,7 @@ from telegram.ext import (
     filters,
 )
 
-from src.domain import config, tg_logger, version
-from src.domain.scheduler import reschedule_saved_jobs, schedule_daily_posts
+from src.domain import config, scheduler, tg_logger, version
 
 from . import handlers
 
@@ -46,8 +45,9 @@ async def post_init(application: Application) -> None:
         )
     )
 
-    reschedule_saved_jobs(application.job_queue)
-    schedule_daily_posts(application.job_queue)
+    scheduler.reschedule_saved_jobs(application.job_queue)
+    handlers.roll.reschedule_roll_resets(application.job_queue)
+    scheduler.schedule_daily_posts(application.job_queue)
 
 
 def command_handler(command: str, callback, block: bool = True) -> CommandHandler:
@@ -101,8 +101,8 @@ async def run_telegram_bot():
     application.add_handler(command_handler("roll", handlers.roll.handle))
     application.add_handler(command_handler("translate", handlers.translate.handle))
     application.add_handler(command_handler("tynm", handlers.tynm.handle))
-    application.add_handler(command_handler("ytdl", handlers.ytdl.handle))
-    application.add_handler(command_handler("pic", handlers.pic.handle))
+    application.add_handler(command_handler("ytdl", handlers.ytdl.handle, block=False))
+    application.add_handler(command_handler("pic", handlers.pic.handle, block=False))
 
     application.add_handler(command_handler("ask", handlers.ask.handle))
     application.add_handler(command_handler("patakaro", handlers.ask.handle))

@@ -38,11 +38,13 @@ mock_config.get = mock_get
 # Patch config module
 sys.modules["src.domain.config"] = MagicMock(get_config=lambda: mock_config)
 
-# Patch PostgresqlExtDatabase to use SQLite instead
+# Patch the Postgres database to use SQLite instead
 mock_postgres = MagicMock()
-mock_postgres.PostgresqlExtDatabase = lambda *args, **kwargs: test_db
 mock_postgres.BinaryJSONField = MagicMock()
 sys.modules["playhouse.postgres_ext"] = mock_postgres
+sys.modules["src.db.connection"] = MagicMock(
+    ReconnectingPostgresDatabase=lambda *args, **kwargs: test_db
+)
 
 # Mock spacy and related imports to avoid dependency issues
 sys.modules["en_core_web_sm"] = MagicMock()

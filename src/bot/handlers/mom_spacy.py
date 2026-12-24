@@ -14,7 +14,7 @@ from src.domain import config, dc, util
 
 app_config = config.get_config()
 
-BOT_USERNAME = app_config.get("TELEGRAM", "BOT_USERNAME")
+BOT_USERNAME = util.normalize_username(app_config.get("TELEGRAM", "BOT_USERNAME"))
 
 mom_response_blacklist = [BOT_USERNAME]
 
@@ -80,13 +80,6 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error("[mom] initiator_user was None!")
             return
 
-        # Check if Bakchod has enough rokda to do a /mom...
-        if not util.paywall_user(initiator_user.id, COMMAND_COST):
-            await update.message.reply_text(
-                f"Sorry! You don't have enough ₹okda! Each /mom costs {COMMAND_COST} ₹okda."
-            )
-            return
-
         # Extract the protagonist. The protagonist <verb>'d your <victim> last night
         protagonist = util.extract_pretty_name_from_tg_user(update.message.from_user)
 
@@ -99,13 +92,14 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         recipient = update.message.reply_to_message.from_user
 
         # Check if recipient is in the backlist
-        if recipient.username in mom_response_blacklist:
+        recipient_username = util.normalize_username(recipient.username)
+        if recipient_username in mom_response_blacklist:
             logger.debug(
                 "[mom] recipient.username={} in mom_response_blacklist",
                 util.extract_pretty_name_from_tg_user(recipient),
             )
 
-            if recipient.username == BOT_USERNAME:
+            if recipient_username == BOT_USERNAME:
                 # Don't insult Chaddi!
                 sticker_to_send = "CAADAQADrAEAAp6M4Ahtgp9JaiLJPxYE"
                 await update.message.reply_sticker(sticker=sticker_to_send)
@@ -130,6 +124,13 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.info("[mom] message was None!")
             sticker_to_send = "CAADAQADrAEAAp6M4Ahtgp9JaiLJPxYE"
             await update.message.reply_sticker(sticker=sticker_to_send)
+            return
+
+        # Check if Bakchod has enough rokda to do a /mom...
+        if not util.paywall_user(initiator_user.id, COMMAND_COST):
+            await update.message.reply_text(
+                f"Sorry! You don't have enough ₹okda! Each /mom costs {COMMAND_COST} ₹okda."
+            )
             return
 
         response = generate_response(message, protagonist, update.message.chat_id)

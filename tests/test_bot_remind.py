@@ -87,6 +87,20 @@ class TestParseReminderDue:
         result = remind.parse_reminder_due([])
         assert result == 0
 
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("10 minutes", 600),
+            ("1 minute", 60),
+            ("1h30m", 5400),
+            ("1 week", 604800),
+            ("45", 45),
+            ('5m "buy 3 eggs"', 300),
+        ],
+    )
+    def test_parse_reminder_due_as_typed(self, text, expected):
+        assert remind.parse_reminder_due(text.split(" ")) == expected
+
     def test_parse_reminder_due_non_digit(self):
         result = remind.parse_reminder_due(["test"])
         assert result == 0
@@ -247,6 +261,24 @@ class TestReminderHandler:
             mock_context_remind.bot.send_message.assert_called_once()
             assert "Test reminder" in mock_context_remind.bot.send_message.call_args[1]["text"]
             mock_scheduledjob_class.delete_by_id.assert_called_once_with(123)
+
+    async def test_reminder_handler_escapes_message(self, mock_context_remind):
+        """Unescaped HTML made Telegram reject the reminder, so it was never sent."""
+        mock_context_remind.job.data = json.dumps(
+            {
+                "chat_id": -100,
+                "reply_to_message_id": 1,
+                "reminder_message": "love <3 & chai",
+                "job_id": 123,
+            }
+        )
+
+        with patch("src.bot.handlers.remind.ScheduledJob"):
+            await remind.reminder_handler(mock_context_remind)
+
+        kwargs = mock_context_remind.bot.send_message.call_args.kwargs
+        assert "love &lt;3 &amp; chai" in kwargs["text"]
+        assert kwargs["reply_parameters"].allow_sending_without_reply is True
 
     async def test_reminder_handler_without_message(self, mock_context_remind):
         """Test reminder_handler without a custom reminder message."""

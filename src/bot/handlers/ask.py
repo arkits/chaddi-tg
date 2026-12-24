@@ -9,6 +9,8 @@ from telegram.ext import ContextTypes
 from src.db import Group
 from src.domain import ai, dc, util
 
+from .ai import MAX_MESSAGE_LENGTH, send_response
+
 COMMAND_COST = 200
 
 
@@ -16,16 +18,9 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         dc.log_command_usage("ask", update)
 
-        if not util.paywall_user(update.effective_user.id, COMMAND_COST):
-            await update.message.reply_text(
-                f"Sorry! You don't have enough ₹okda! Each `/ask` costs {COMMAND_COST} ₹okda.",
-                parse_mode=ParseMode.MARKDOWN,
-            )
-            return
-
         try:
             group = Group.get_by_id(update.effective_chat.id)
-            if not group or "ask" not in group.metadata.get("enabled_commands", []):
+            if not group or "ask" not in (group.metadata or {}).get("enabled_commands", []):
                 logger.info(f"[ask] Command disabled for group {update.effective_chat.id}")
                 await update.message.reply_text(
                     "This command is not enabled for this group.",
@@ -53,6 +48,14 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
+        # Only charge once we know the request will actually be answered
+        if not util.paywall_user(update.effective_user.id, COMMAND_COST):
+            await update.message.reply_text(
+                f"Sorry! You don't have enough ₹okda! Each `/ask` costs {COMMAND_COST} ₹okda.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+            return
+
         # Send initial "Thinking..." message
         sent_message = await update.message.reply_text("ek minute...")
 
@@ -68,7 +71,8 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Define callback for streaming updates
         async def update_message(accumulated_text: str):
             with contextlib.suppress(Exception):
-                await sent_message.edit_text(accumulated_text + " ...")
+                preview = accumulated_text[: MAX_MESSAGE_LENGTH - 4]
+                await sent_message.edit_text(preview + " ...")
 
         system_prompt = (
             "You are Chaddi, an AI assistant in a Telegram group."
@@ -90,10 +94,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not response_text or not response_text.strip():
             response_text = "AI returned an empty response. Please try again."
 
-        try:
-            await sent_message.edit_text(response_text, parse_mode=ParseMode.MARKDOWN)
-        except Exception:
-            await sent_message.edit_text(response_text)
+        await send_response(sent_message, response_text)
 
     except Exception as e:
         logger.error(f"Caught Error in ask.handle - {e} \n {traceback.format_exc()}")

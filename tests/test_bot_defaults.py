@@ -73,9 +73,14 @@ async def test_all_syncs_persistence_data(mock_update, mock_context):
         mock_musiclinks.handle = AsyncMock()
         mock_x_links.handle = AsyncMock()
 
+        mock_update.message.text = "https://x.com/jack/status/20"
         await defaults.all(mock_update, mock_context)
 
         mock_dc.sync_persistence_data.assert_called_once_with(mock_update)
+
+        # Links are handled in the background, so slow downloads don't hold up other updates
+        mock_x_links.handle.assert_not_awaited()
+        await mock_context.application.create_task.call_args.args[0]
         mock_x_links.handle.assert_awaited_once_with(mock_update, mock_context)
 
 
@@ -637,3 +642,19 @@ async def test_censored_other_delete_error_still_logs_error(mock_update, mock_co
         await defaults.handle_bakchod_metadata_effects(mock_update, mock_context, mock_bakchod)
 
     mock_logger.error.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_unfurl_links_keeps_going_when_one_fails(mock_update, mock_context):
+    with (
+        patch("src.bot.handlers.defaults.musiclinks") as mock_musiclinks,
+        patch("src.bot.handlers.defaults.x_links") as mock_x_links,
+        patch("src.bot.handlers.defaults.instagram") as mock_instagram,
+    ):
+        mock_musiclinks.handle = AsyncMock()
+        mock_x_links.handle = AsyncMock(side_effect=RuntimeError("boom"))
+        mock_instagram.handle = AsyncMock()
+
+        await defaults.unfurl_links(mock_update, mock_context)
+
+        mock_instagram.handle.assert_awaited_once_with(mock_update, mock_context)

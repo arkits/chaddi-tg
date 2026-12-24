@@ -171,3 +171,10 @@ class TestQuotes:
         result = quotes.get_random_quote_from_group("-1001234567890")
 
         assert result is None
+
+
+def test_generate_pretty_quote_without_text_and_with_html_in_name():
+    quote = MagicMock(text=None, quote_id="abc")
+    quote.author_bakchod = MagicMock(username=None, pretty_name="<b>oss")
+
+    assert "&lt;b&gt;oss" in quotes.generate_pretty_quote(quote)

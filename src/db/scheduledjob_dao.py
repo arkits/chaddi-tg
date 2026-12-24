@@ -1,9 +1,9 @@
 from peewee import DoesNotExist
 
-from src.db import Bakchod, Roll, ScheduledJob
+from src.db import Bakchod, ScheduledJob
 
 
-def get_scheduledjobs_by_bakchod(bakchod_id: str) -> Roll:
+def get_scheduledjobs_by_bakchod(bakchod_id: str) -> list[ScheduledJob] | None:
     try:
         b = Bakchod.get_by_id(bakchod_id)
 

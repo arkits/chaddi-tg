@@ -27,18 +27,19 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error("[mom2] initiator_id was None!")
             return
 
-        if not util.paywall_user(initiator_id, COMMAND_COST):
-            await update.message.reply_text(
-                f"Sorry! You don't have enough ₹okda! Each `/mom2` costs {COMMAND_COST} ₹okda.",
-                parse_mode=ParseMode.MARKDOWN,
-            )
-            return
-
         protagonist = util.extract_pretty_name_from_tg_user(update.message.from_user)
 
         message = mom_spacy.extract_target_message(update)
         if message is None:
             logger.info("[mom2] message was None!")
+            return
+
+        # Only charge once we know there's a joke to make
+        if not util.paywall_user(initiator_id, COMMAND_COST):
+            await update.message.reply_text(
+                f"Sorry! You don't have enough ₹okda! Each `/mom2` costs {COMMAND_COST} ₹okda.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
             return
 
         response = mom_spacy.rake_joke(message, protagonist)
@@ -57,7 +58,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     except Exception as e:
         logger.error(
-            "Caught Error in mom.handle - {} \n {}",
+            "Caught Error in mom2.handle - {} \n {}",
             e,
             traceback.format_exc(),
         )

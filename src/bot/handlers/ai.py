@@ -231,7 +231,7 @@ async def handle(
         if not response_text or not response_text.strip():
             response_text = "AI returned an empty response. Please try again."
 
-        response_ids = await _send_response(sent_message, response_text)
+        response_ids = await send_response(sent_message, response_text)
 
         # Save the exchange, so it shows up in the transcript of later requests
         _save_ai_conversation(
@@ -468,7 +468,7 @@ async def _send_with_markdown_fallback(send, text: str):
         return await send(text)
 
 
-async def _send_response(sent_message, response_text: str) -> list[int]:
+async def send_response(sent_message, response_text: str) -> list[int]:
     """
     Put the response in the placeholder message, spilling over into replies if too long.
 

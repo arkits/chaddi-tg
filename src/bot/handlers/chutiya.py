@@ -11,7 +11,7 @@ from src.domain import config, dc, util
 
 app_config = config.get_config()
 
-BOT_USERNAME = app_config.get("TELEGRAM", "BOT_USERNAME")
+BOT_USERNAME = util.normalize_username(app_config.get("TELEGRAM", "BOT_USERNAME"))
 
 mom_response_blacklist = [BOT_USERNAME]
 
@@ -29,7 +29,7 @@ async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
             og_from = update.message.from_user
 
         og_sender = util.extract_pretty_name_from_tg_user(og_from)
-        if og_sender != BOT_USERNAME:
+        if og_sender.lstrip("@").lower() != BOT_USERNAME:
             # Names like "@foo_bar" would otherwise open an unterminated Markdown entity
             og_sender = escape_markdown(og_sender, version=1)
             if reply_to_message is not None:

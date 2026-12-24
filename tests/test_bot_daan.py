@@ -323,3 +323,22 @@ class TestDaan:
                 else:
                     assert "daan" in call_args[1]["text"]
                     assert "100" in call_args[1]["text"]
+
+    @patch("src.bot.handlers.daan.dc")
+    @patch("src.bot.handlers.daan.bakchod_dao.get_or_create_bakchod_from_tg_user")
+    @pytest.mark.anyio
+    async def test_handle_text_mention(self, mock_get_bakchod, mock_dc, mock_update):
+        """Users without a username are mentioned by display name, which can have spaces."""
+        entity = MagicMock(type="text_mention")
+        mock_update.message.text = "/daan Raju Bhai 100"
+        mock_update.message.entities = [entity]
+        mock_update.message.parse_entity.return_value = "Raju Bhai"
+
+        sender = MagicMock(spec=Bakchod, rokda=500, tg_id="1", username="a")
+        receiver = MagicMock(spec=Bakchod, rokda=200, tg_id="2", username="b")
+        mock_get_bakchod.side_effect = [sender, receiver]
+
+        await daan.handle(mock_update, MagicMock())
+
+        assert mock_get_bakchod.call_args.args == (entity.user,)
+        assert (sender.rokda, receiver.rokda) == (400, 300)

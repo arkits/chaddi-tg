@@ -8,56 +8,64 @@ import peewee
 import pytz
 from loguru import logger
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, Forbidden
 from telegram.ext import ContextTypes, JobQueue
 
+from src.bot.handlers.errors import is_cant_send_error
 from src.bot.handlers.remind import build_job_name, reminder_handler
 from src.db import Group, Quote, ScheduledJob
 from src.domain import util
 
 RECENT_QUOTE_WINDOW_SECONDS = 14 * 24 * 60 * 60
 
+# Reminders that came due while the bot was down are still sent if they're at most this late
+MAX_REMINDER_LATENESS_SECONDS = 24 * 60 * 60
+# Give the bot a moment to finish starting before sending overdue reminders
+OVERDUE_REMINDER_DELAY_SECONDS = 1
+
 
 def reschedule_saved_jobs(job_queue: JobQueue):
-    sjs = ScheduledJob.select()
+    """Queue the reminders saved in the DB again after a restart.
+
+    Reminders that came due while the bot was down are sent right away, unless they're
+    so old that they'd only be confusing.
+    """
     current_time = int(time.time())
     rescheduled_count = 0
     skipped_count = 0
 
-    for sj in sjs:
-        due_seconds = sj.job_context["reminder_time"] - current_time
-
-        # Skip jobs that are in the past
-        if due_seconds <= 0:
+    for sj in list(ScheduledJob.select()):
+        try:
+            job_context = sj.job_context
+            due_seconds = job_context["reminder_time"] - current_time
             job_name = build_job_name(
-                sj.job_context["chat_id"],
-                sj.job_context["from_bakchod_id"],
-                sj.job_context["job_id"],
+                job_context["chat_id"],
+                job_context["from_bakchod_id"],
+                job_context["job_id"],
             )
+        except (KeyError, TypeError) as e:
+            # One malformed row shouldn't stop the bot from starting
+            logger.error("Can't reschedule malformed job job_id={} e={!r}", sj.job_id, e)
+            skipped_count += 1
+            continue
+
+        if due_seconds < -MAX_REMINDER_LATENESS_SECONDS:
             logger.warning(
-                "Skipping past job job_name={} due_seconds={} (was scheduled for the past)",
+                "Dropping stale job job_name={} due_seconds={}",
                 job_name,
                 due_seconds,
             )
-            # Delete the old job from database
             sj.delete_instance()
             skipped_count += 1
             continue
 
-        job_name = build_job_name(
-            sj.job_context["chat_id"],
-            sj.job_context["from_bakchod_id"],
-            sj.job_context["job_id"],
-        )
-
         job_queue.run_once(
             reminder_handler,
-            due_seconds,
-            data=json.dumps(sj.job_context),
+            max(due_seconds, OVERDUE_REMINDER_DELAY_SECONDS),
+            data=json.dumps(job_context),
             name=job_name,
         )
 
-        logger.info("Re-scheduled job_name={} job_context={}", job_name, sj.job_context)
+        logger.info("Re-scheduled job_name={} job_context={}", job_name, job_context)
         rescheduled_count += 1
 
     logger.info(
@@ -65,8 +73,6 @@ def reschedule_saved_jobs(job_queue: JobQueue):
         rescheduled_count,
         skipped_count,
     )
-
-    return
 
 
 def _prune_recent_quotes(recent_quotes: dict, now: int) -> dict:
@@ -126,7 +132,8 @@ async def daily_post_callback(context: ContextTypes.DEFAULT_TYPE):
         if quote:
             author_name = util.extract_pretty_name_from_bakchod(quote.author_bakchod) or "Unknown"
             # Escape HTML entities to prevent parsing errors
-            escaped_quote_text = html.escape(quote.text)
+            # Quotes of media have no text
+            escaped_quote_text = html.escape(quote.text or "")
             escaped_author_name = html.escape(author_name)
             quote_date = quote.created.strftime("%d %b %Y")
             message_text += (
@@ -143,7 +150,11 @@ async def daily_post_callback(context: ContextTypes.DEFAULT_TYPE):
                 recent_quotes[quote.quote_id] = now
                 group.metadata["recent_quote_ids"] = recent_quotes
                 group.save()
-        except (BadRequest, Forbidden) as e:
+        except Exception as e:
+            if not is_cant_send_error(e):
+                logger.error(f"Failed to send daily post to group {group.name}: {e}")
+                continue
+
             # The bot is no longer able to reach this chat (kicked, chat deleted, etc.).
             # Disable the job for this group so it doesn't fail again every day.
             logger.warning(
@@ -152,8 +163,6 @@ async def daily_post_callback(context: ContextTypes.DEFAULT_TYPE):
             )
             group.metadata["good_morning_enabled"] = False
             group.save()
-        except Exception as e:
-            logger.error(f"Failed to send daily post to group {group.name}: {e}")
 
 
 def schedule_daily_posts(job_queue: JobQueue):

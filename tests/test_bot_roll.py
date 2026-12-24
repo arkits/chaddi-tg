@@ -168,7 +168,7 @@ async def test_handle_command_start_new_roll(mock_update, mock_context):
         new_roll.prize = 600
         mock_generate.return_value = new_roll
 
-        await roll.handle_command_start(mock_update)
+        await roll.handle_command_start(mock_update, mock_context)
 
         assert mock_update.message.reply_text.called
 
@@ -202,7 +202,7 @@ async def test_handle_command_start_existing_roll_expired(mock_update, mock_cont
         new_roll.prize = 600
         mock_generate.return_value = new_roll
 
-        await roll.handle_command_start(mock_update)
+        await roll.handle_command_start(mock_update, mock_context)
 
         assert mock_update.message.reply_text.called
 
@@ -227,7 +227,7 @@ async def test_handle_command_start_active_roll_not_admin(mock_update, mock_cont
 
         mock_util.is_admin_tg_user.return_value = False
 
-        await roll.handle_command_start(mock_update)
+        await roll.handle_command_start(mock_update, mock_context)
 
         mock_update.message.reply_text.assert_called_once_with("Chal kat re bsdk!")
 
@@ -796,3 +796,69 @@ async def test_handle_dice_rolls_kick_without_permission(mock_update, mock_conte
 
     mock_group_dao.remove_bakchod_from_group.assert_not_called()
     assert "not able to kick" in mock_context.bot.send_message.await_args.kwargs["text"]
+
+
+GROUP_ID = -1001234567890
+
+
+def make_muted_victim():
+    return MagicMock(metadata={"censored": {"group_ids": [GROUP_ID]}}, username="victim")
+
+
+def test_reschedule_roll_resets_after_restart():
+    """Resets only live in memory - a restart used to leave the victim muted for good."""
+    now = datetime.datetime.now()
+    active = MagicMock(group_id=str(GROUP_ID), rule="mute_user", victim=make_muted_victim())
+    active.expiry = now + datetime.timedelta(minutes=30)
+    already_reset = MagicMock(group_id="-5", rule="mute_user", expiry=now)
+    already_reset.victim.metadata = {"censored": {"group_ids": []}}
+    job_queue = MagicMock()
+    job_queue.jobs.return_value = []
+
+    with patch.object(roll.Roll, "select") as mock_select:
+        mock_select.return_value.where.return_value = [already_reset, active]
+        roll.reschedule_roll_resets(job_queue)
+
+    job_queue.run_once.assert_called_once()
+    assert 1700 < job_queue.run_once.call_args.args[1] <= 1800
+    # An int, like the group ids in the metadata and in Telegram updates
+    assert job_queue.run_once.call_args.kwargs["data"] == GROUP_ID
+
+
+def test_schedule_roll_reset_replaces_the_pending_one():
+    pending = MagicMock(data=GROUP_ID)
+    pending.name = roll.RESET_JOB_NAME
+    other_group = MagicMock(data=-5)
+    other_group.name = roll.RESET_JOB_NAME
+    job_queue = MagicMock()
+    job_queue.jobs.return_value = [pending, other_group]
+
+    roll.schedule_roll_reset(job_queue, GROUP_ID, 10)
+
+    pending.schedule_removal.assert_called_once()
+    other_group.schedule_removal.assert_not_called()
+    job_queue.run_once.assert_called_once()
+
+
+def test_new_roll_frees_the_previous_victim():
+    victim = make_muted_victim()
+    existing = MagicMock(rule="mute_user", victim=victim, winrar=MagicMock())
+    update = MagicMock()
+    update.message.text = "/roll start"
+
+    with (
+        patch("src.bot.handlers.roll.roll_dao.get_roll_by_group_id", return_value=existing),
+        patch("src.bot.handlers.roll.group_dao"),
+        patch("src.bot.handlers.roll._get_random_bakchod_from_group"),
+    ):
+        roll.generate_new_roll(update, GROUP_ID)
+
+    assert victim.metadata["censored"]["group_ids"] == []
+    victim.save.assert_called_once()
+
+
+def test_roll_description_escapes_names():
+    current = MagicMock(winrar=None, goal="3", rule="mute_user", prize="500")
+    current.victim = MagicMock(username=None, pretty_name="<3 chai")
+
+    assert "&lt;3 chai" in roll._generate_pretty_roll_description(current)

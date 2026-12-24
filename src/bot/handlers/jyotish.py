@@ -271,8 +271,8 @@ def encounter_s(mood):
     location = location[1]
     s1 = f"You may meet {person} {preposition} {location}."
 
-    discussions = wordlist("neutral_discussions")
-    discussions += wordlist("_discussions", prefix=mood)
+    # Not += , that would add the mood's words to the global neutral list for good
+    discussions = wordlist("neutral_discussions") + wordlist("_discussions", prefix=mood)
     feeling_nouns = wordlist("_feeling_nouns", prefix=mood)
     emotive_nouns = wordlist("_emotive_nouns", prefix=mood)
     conversation_topics = wordlist("conversation_topics")

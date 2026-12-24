@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from pathlib import Path
 
 from loguru import logger
@@ -70,8 +71,7 @@ async def stream_logs_to_client(sid):
         # Open file and read initial lines
         with open(log_file_path) as file:
             # Read last 100 lines initially
-            lines = file.readlines()
-            initial_lines = lines[-100:] if len(lines) > 100 else lines
+            initial_lines = deque(file, maxlen=100)
 
             # Send initial lines
             for line in initial_lines:

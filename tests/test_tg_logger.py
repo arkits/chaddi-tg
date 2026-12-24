@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from telegram.error import BadRequest
 
 from src.domain import tg_logger
 
@@ -56,3 +57,16 @@ async def test_log_send_message_error():
             await tg_logger.log("Test message")
 
             mock_logger.error.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_log_falls_back_to_plain_text():
+    """Alerts with Markdown Telegram can't parse are sent unformatted instead of lost."""
+    with patch("src.domain.tg_logger.bot") as mock_bot:
+        send = AsyncMock(side_effect=[BadRequest("Can't parse entities: bad"), None])
+        mock_bot.get_bot_instance.return_value.send_message = send
+
+        await tg_logger.log("oops `")
+
+    assert send.await_count == 2
+    assert "parse_mode" not in send.call_args.kwargs

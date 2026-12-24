@@ -45,6 +45,12 @@ def is_cant_delete_error(error: Exception | None) -> bool:
 
 async def log_error(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update:
+        # A job failed - PTB leaves logging these to us
+        if is_cant_send_error(context.error):
+            logger.warning("Can't send messages from a job: {}", context.error)
+            return
+        analytics.capture_exception(context.error, properties={"source": "telegram_job"})
+        logger.opt(exception=context.error).error("Caught Error in a job! error={}", context.error)
         return
 
     if is_cant_send_error(context.error):

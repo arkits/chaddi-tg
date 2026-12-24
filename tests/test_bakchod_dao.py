@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 from peewee import DoesNotExist
 
-from src.db import bakchod_dao
+from src.db import Bakchod, bakchod_dao
 
 
 class TestBakchodDao:
@@ -107,3 +107,12 @@ class TestBakchodDao:
         result = bakchod_dao.get_bakchod_by_username("nonexistent")
 
         assert result is None
+
+
+def test_get_bakchod_by_username_ignores_case_and_at_sign():
+    """Telegram usernames aren't case sensitive, and /roll lowercases its params."""
+    bakchod = Bakchod.create(tg_id="777", username="RajuBhai")
+    try:
+        assert bakchod_dao.get_bakchod_by_username("@rajubhai").tg_id == "777"
+    finally:
+        bakchod.delete_instance()

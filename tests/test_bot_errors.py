@@ -40,8 +40,14 @@ class TestErrors:
         mock_context = MagicMock()
         mock_context.error = Exception("No update error")
 
-        with patch("src.bot.handlers.errors.tg_logger") as mock_tg_logger:
+        with (
+            patch("src.bot.handlers.errors.tg_logger") as mock_tg_logger,
+            patch("src.bot.handlers.errors.logger") as mock_logger,
+        ):
             result = await errors.log_error(None, mock_context)  # type: ignore
+
+            # Failed jobs have no update - they used to vanish without a trace
+            mock_logger.opt.return_value.error.assert_called_once()
 
             mock_tg_logger.log.assert_not_called()
             assert result is None

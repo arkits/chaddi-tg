@@ -1,10 +1,12 @@
+import html
 import json
 import random
+import re
 import time
 from datetime import datetime
 
 from loguru import logger
-from telegram import Update
+from telegram import ReplyParameters, Update
 from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
@@ -74,7 +76,7 @@ I will reply to you in {util.pretty_time_delta(due_seconds)} as a reminder.
 
     except (IndexError, ValueError):
         await update.message.reply_text(
-            text='<b>Usage:</b> </pre>/remind 5m "Chai break"</pre>',
+            text='<b>Usage:</b> <code>/remind 5m "Chai break"</code>',
             parse_mode=ParseMode.HTML,
         )
 
@@ -85,7 +87,7 @@ MAX_PENDING_REMINDERS = 10
 
 def has_too_many_reminders(from_bakchod_id) -> bool:
     reminders_created = scheduledjob_dao.get_scheduledjobs_by_bakchod(from_bakchod_id)
-    return reminders_created is not None and len(reminders_created) > MAX_PENDING_REMINDERS
+    return reminders_created is not None and len(reminders_created) >= MAX_PENDING_REMINDERS
 
 
 def schedule_reminder(
@@ -185,14 +187,18 @@ async def reminder_handler(context: ContextTypes.DEFAULT_TYPE) -> None:
                 reply_text
                 + """
 <b>> {}</b>
-""".format(job_context["reminder_message"])
+""".format(html.escape(job_context["reminder_message"]))
             )
 
         # send the message
         await context.bot.send_message(
             chat_id=job_context["chat_id"],
             text=reply_text,
-            reply_to_message_id=job_context["reply_to_message_id"],
+            reply_parameters=ReplyParameters(
+                message_id=job_context["reply_to_message_id"],
+                # Still remind them if the original message was deleted
+                allow_sending_without_reply=True,
+            ),
             parse_mode=ParseMode.HTML,
         )
 
@@ -203,54 +209,28 @@ async def reminder_handler(context: ContextTypes.DEFAULT_TYPE) -> None:
         logger.error("Caught exception in reminder_handler e={}", e)
 
 
-def parse_reminder_due(args):
-    due_seconds = 0
-    for idx, a in enumerate(args):
-        if a[0].isdigit():
-            digit = ""
-            value_indicator = ""
+SECONDS_PER_UNIT = {
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1),
+    **dict.fromkeys(("m", "min", "mins", "minute", "minutes"), 60),
+    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), 60 * 60),
+    **dict.fromkeys(("d", "day", "days"), 24 * 60 * 60),
+    **dict.fromkeys(("w", "week", "weeks"), 7 * 24 * 60 * 60),
+}
 
-            if a.isdigit():
-                digit = int(a)
-                try:
-                    value_indicator = args[idx + 1]
-                except IndexError:
-                    logger.trace("Caught IndexError, defaulting value_indicator to seconds")
-            else:
-                # handle case where digit and value indicator are together
-                for char in a:
-                    if char.isdigit():
-                        digit = digit + char
-                    else:
-                        value_indicator = value_indicator + char
+DURATION_REGEX = re.compile(r"(\d+)\s*([a-z]*)")
 
-                digit = int(digit)
 
-            value_indicator = value_indicator.lower()
-            logger.trace(f"digit={digit} value_indicator={value_indicator}")
+def parse_reminder_due(args) -> int:
+    """Seconds until the reminder is due, from args like `5m`, `1 hour 30 mins` or `1h30m`.
 
-            if value_indicator == "min" or value_indicator == "mins" or value_indicator == "m":
-                digit = digit * 60
+    Only looks at what comes before the quoted message - numbers in there aren't times.
+    A number without a unit is in seconds.
+    """
+    text = " ".join(args or []).split('"')[0].lower()
 
-            if (
-                value_indicator == "hour"
-                or value_indicator == "hours"
-                or value_indicator == "hr"
-                or value_indicator == "hrs"
-                or value_indicator == "h"
-            ):
-                digit = digit * 60 * 60
-
-            if value_indicator == "day" or value_indicator == "days" or value_indicator == "d":
-                digit = digit * 24 * 60 * 60
-
-            due_seconds = due_seconds + digit
-
-        else:
-            logger.trace(f"Not digit... continuing - a={a}")
-            continue
-
-    return due_seconds
+    return sum(
+        int(amount) * SECONDS_PER_UNIT.get(unit, 1) for amount, unit in DURATION_REGEX.findall(text)
+    )
 
 
 def extract_reminder_message(message: str):
